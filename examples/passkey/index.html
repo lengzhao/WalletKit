@@ -1,0 +1,125 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>WalletKit passkey drill</title>
+<style>
+  body { font: 15px/1.5 system-ui, sans-serif; max-width: 760px; margin: 2rem auto; padding: 0 1rem; color: #1f2328; }
+  h1 { font-size: 1.4rem; } h2 { font-size: 1.05rem; margin-top: 1.6rem; }
+  button { font: inherit; padding: .4rem .8rem; margin: .2rem .3rem .2rem 0; cursor: pointer; }
+  input { font: inherit; padding: .3rem; width: 8rem; }
+  pre { background: #f6f8fa; padding: .8rem; overflow-x: auto; font-size: 13px; }
+  .ok { color: #1a7f37; } .err { color: #cf222e; }
+  table { border-collapse: collapse; } td, th { border: 1px solid #d0d7de; padding: .2rem .5rem; font-size: 13px; }
+</style>
+</head>
+<body>
+<h1>WalletKit passkey drill</h1>
+<p>Demo account <code id="acct">…</code> on <code id="chain">…</code>. Every step is logged below. Copy the log into the acceptance record.</p>
+
+<h2>1. Passkeys</h2>
+<button id="reg">Register first passkey</button>
+<button id="addApprove">Approve adding a backup passkey</button>
+<button id="addReg">Register backup passkey</button>
+<table id="creds"><thead><tr><th>credential</th><th>signCount</th><th>backup eligible</th><th></th></tr></thead><tbody></tbody></table>
+
+<h2>2. Authorize a transfer</h2>
+<label>to <input id="to" value="bob"></label>
+<label>amount <input id="amount" type="number" value="10" min="1"></label><br>
+<button id="tx">Authorize and sign</button>
+<button id="tamper">Authorize, then server tampers amount</button>
+<button id="replay">Replay last assertion</button>
+
+<h2>Log</h2>
+<pre id="log"></pre>
+
+<script>
+const $ = (id) => document.getElementById(id);
+const b64u = {
+  enc: (buf) => btoa(String.fromCharCode(...new Uint8Array(buf))).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, ""),
+  dec: (s) => Uint8Array.from(atob(s.replace(/-/g, "+").replace(/_/g, "/").padEnd(Math.ceil(s.length / 4) * 4, "=")), c => c.charCodeAt(0)),
+};
+function log(msg, cls) {
+  const line = document.createElement("div");
+  line.textContent = `[${new Date().toISOString()}] ${msg}`;
+  if (cls) line.className = cls;
+  $("log").prepend(line);
+}
+async function api(path, body, raw) {
+  const res = await fetch(path, { method: body === undefined ? "GET" : "POST", headers: { "Content-Type": "application/json" }, body: raw ? body : JSON.stringify(body) });
+  const data = await res.json();
+  if (!res.ok) throw new Error(`${res.status} ${data.error}`);
+  return data;
+}
+function creationOptions(o) {
+  const pk = structuredClone(o.publicKey);
+  pk.challenge = b64u.dec(pk.challenge);
+  pk.user.id = b64u.dec(pk.user.id);
+  (pk.excludeCredentials || []).forEach(c => c.id = b64u.dec(c.id));
+  return { publicKey: pk };
+}
+function requestOptions(o) {
+  const pk = structuredClone(o.publicKey);
+  pk.challenge = b64u.dec(pk.challenge);
+  (pk.allowCredentials || []).forEach(c => c.id = b64u.dec(c.id));
+  return { publicKey: pk };
+}
+function credentialJSON(c) {
+  const r = c.response, out = { id: c.id, rawId: b64u.enc(c.rawId), type: c.type, response: { clientDataJSON: b64u.enc(r.clientDataJSON) } };
+  if (r.attestationObject) {
+    out.response.attestationObject = b64u.enc(r.attestationObject);
+    if (r.getTransports) out.response.transports = r.getTransports();
+  } else {
+    out.response.authenticatorData = b64u.enc(r.authenticatorData);
+    out.response.signature = b64u.enc(r.signature);
+    if (r.userHandle) out.response.userHandle = b64u.enc(r.userHandle);
+  }
+  out.clientExtensionResults = c.getClientExtensionResults ? c.getClientExtensionResults() : {};
+  out.authenticatorAttachment = c.authenticatorAttachment || undefined;
+  return out;
+}
+async function refresh() {
+  const s = await api("/api/state");
+  $("acct").textContent = s.account; $("chain").textContent = s.chain;
+  const tb = $("creds").querySelector("tbody"); tb.innerHTML = "";
+  for (const c of s.credentials || []) {
+    const tr = document.createElement("tr");
+    tr.innerHTML = `<td><code>${c.id.slice(0, 16)}…</code></td><td>${c.signCount}</td><td>${c.backupEligible}</td><td><button>Revoke</button></td>`;
+    tr.querySelector("button").onclick = () => step(`revoke ${c.id.slice(0, 16)}…`, async () => api("/api/revoke", { id: c.id }));
+    tb.append(tr);
+  }
+}
+async function step(name, fn) {
+  try { log(`${name}: ${JSON.stringify(await fn())}`, "ok"); }
+  catch (e) { log(`${name}: ${e.name === "NotAllowedError" ? "user cancelled or timed out (NotAllowedError)" : e.message}`, "err"); }
+  refresh();
+}
+async function register() {
+  const b = await api("/api/register/begin", {});
+  const cred = await navigator.credentials.create(creationOptions(b.options));
+  return api(`/api/register/finish?ceremony=${encodeURIComponent(b.ceremony)}`, JSON.stringify(credentialJSON(cred)), true);
+}
+let last = null;
+async function authorize(body, tamper) {
+  const b = await api("/api/authorize/begin", body);
+  log(`approve on device: ${b.summary}`);
+  const cred = await navigator.credentials.get(requestOptions(b.options));
+  last = { ceremony: b.ceremony, body: JSON.stringify(credentialJSON(cred)) };
+  return api(`/api/authorize/finish?ceremony=${encodeURIComponent(b.ceremony)}&tamper=${tamper ? 1 : 0}`, last.body, true);
+}
+const tx = () => ({ purpose: "tx", to: $("to").value, amount: Number($("amount").value) });
+$("reg").onclick = () => step("register", register);
+$("addApprove").onclick = () => step("approve add-passkey", () => authorize({ purpose: "add-passkey" }));
+$("addReg").onclick = () => step("register backup", register);
+$("tx").onclick = () => step("authorize transfer", () => authorize(tx(), false));
+$("tamper").onclick = () => step("tampered transfer (expect 403)", () => authorize(tx(), true));
+$("replay").onclick = () => step("replay (expect 403)", async () => {
+  if (!last) throw new Error("authorize something first");
+  return api(`/api/authorize/finish?ceremony=${encodeURIComponent(last.ceremony)}`, last.body, true);
+});
+log(`origin ${location.origin}, ${navigator.userAgent}`);
+refresh();
+</script>
+</body>
+</html>

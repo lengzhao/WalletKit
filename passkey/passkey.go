@@ -1,0 +1,341 @@
+// Package passkey authorizes exact signing payloads with WebAuthn passkeys.
+//
+// A passkey cannot produce chain signatures: authenticators sign
+// authenticatorData||SHA-256(clientDataJSON) with P-256 or Ed25519 keys that no
+// mainstream chain accepts as an account key. The passkey therefore authorizes
+// and a separate chain signer produces the final signature:
+//
+//  1. The adapter builds canonical signing bytes for the transaction.
+//  2. [Service.BeginAuthorization] binds those bytes, the chain, the account and
+//     the display summary into a single-use challenge.
+//  3. The user approves on the authenticator; the browser returns an assertion.
+//  4. [Service.FinishAuthorization] recomputes the challenge from the payload the
+//     server is about to sign, verifies origin, RP ID, user verification,
+//     signature and counter, and consumes the challenge.
+//  5. [Guard] lets the chain signer sign only those exact bytes, once.
+//
+// Any change to the transaction, a second use of the same assertion, an expired
+// challenge, a revoked credential or an assertion from another origin fails
+// with [walletkit.ErrUnauthorized].
+package passkey
+
+import (
+	"bytes"
+	"context"
+	"crypto/rand"
+	"crypto/sha256"
+	"encoding/base64"
+	"encoding/binary"
+	"errors"
+	"fmt"
+	"net/http"
+	"time"
+
+	walletkit "github.com/lengzhao/WalletKit"
+
+	"github.com/go-webauthn/webauthn/protocol"
+	"github.com/go-webauthn/webauthn/webauthn"
+)
+
+const challengeDomain = "walletkit/passkey/authorize/v1"
+
+// ManagementChain marks intents that change the account's own credentials.
+const ManagementChain = "walletkit:credentials"
+
+// Intent is what the user approves. Payload must be the adapter's canonical
+// signing bytes; Summary is the text the application showed the user.
+type Intent struct {
+	ChainID string
+	Account string
+	Payload []byte
+	Summary string
+}
+
+// Authorization proves that a user approved one Intent with one credential.
+type Authorization struct {
+	UserID       []byte
+	CredentialID []byte
+	ChainID      string
+	Account      string
+	PayloadHash  [32]byte
+	ApprovedAt   time.Time
+}
+
+// User is an account holder. Credentials must contain only active passkeys.
+type User struct {
+	ID          []byte
+	Name        string
+	DisplayName string
+	Credentials []webauthn.Credential
+}
+
+func (u *User) WebAuthnID() []byte                         { return u.ID }
+func (u *User) WebAuthnName() string                       { return u.Name }
+func (u *User) WebAuthnDisplayName() string                { return u.DisplayName }
+func (u *User) WebAuthnCredentials() []webauthn.Credential { return u.Credentials }
+
+// Pending is a server-side ceremony record. It never leaves the server.
+type Pending struct {
+	Kind    string // "register" or "authorize"
+	UserID  []byte
+	Session webauthn.SessionData
+	Nonce   []byte
+	Expires time.Time
+}
+
+// Store persists users, credentials and pending ceremonies. Take must delete
+// the pending record atomically so that a ceremony can finish at most once.
+// Implementations must return only non-revoked credentials from User.
+type Store interface {
+	User(ctx context.Context, userID []byte) (*User, error)
+	AddCredential(ctx context.Context, userID []byte, c webauthn.Credential) error
+	// UpdateCredential stores the new sign counter and flags.
+	UpdateCredential(ctx context.Context, userID []byte, c webauthn.Credential) error
+	RevokeCredential(ctx context.Context, userID, credentialID []byte) error
+	PutPending(ctx context.Context, id string, p Pending) error
+	TakePending(ctx context.Context, id string) (Pending, error)
+}
+
+// Config configures the relying party.
+type Config struct {
+	RPID          string   // e.g. "wallet.example.com"
+	RPDisplayName string   // shown by the authenticator
+	RPOrigins     []string // e.g. "https://wallet.example.com"
+	// TTL bounds how long a ceremony may stay open. Defaults to 2 minutes.
+	TTL time.Duration
+	// Now is used for tests. Defaults to time.Now.
+	Now func() time.Time
+}
+
+// Service runs registration and transaction authorization ceremonies.
+type Service struct {
+	wa    *webauthn.WebAuthn
+	store Store
+	ttl   time.Duration
+	now   func() time.Time
+}
+
+func New(cfg Config, store Store) (*Service, error) {
+	if store == nil {
+		return nil, errors.New("passkey: nil store")
+	}
+	if cfg.TTL <= 0 {
+		cfg.TTL = 2 * time.Minute
+	}
+	if cfg.Now == nil {
+		cfg.Now = time.Now
+	}
+	wa, err := webauthn.New(&webauthn.Config{
+		RPID:          cfg.RPID,
+		RPDisplayName: cfg.RPDisplayName,
+		RPOrigins:     cfg.RPOrigins,
+		AuthenticatorSelection: protocol.AuthenticatorSelection{
+			ResidentKey:      protocol.ResidentKeyRequirementPreferred,
+			UserVerification: protocol.VerificationRequired,
+		},
+	})
+	if err != nil {
+		return nil, fmt.Errorf("passkey: %w", err)
+	}
+	return &Service{wa: wa, store: store, ttl: cfg.TTL, now: cfg.Now}, nil
+}
+
+// BeginRegistration starts adding a passkey. When the user already has active
+// passkeys, approval must be a valid Authorization from FinishAuthorization for
+// RegistrationIntent(userID); otherwise approval is ignored and the caller is
+// responsible for having authenticated the user (first enrollment or recovery).
+func (s *Service) BeginRegistration(ctx context.Context, user *User, approval *Authorization) (string, *protocol.CredentialCreation, error) {
+	if len(user.Credentials) > 0 {
+		want := RegistrationIntent(user.ID)
+		if approval == nil || !bytes.Equal(approval.UserID, user.ID) || approval.ChainID != want.ChainID ||
+			approval.Account != want.Account || approval.PayloadHash != sha256.Sum256(want.Payload) {
+			return "", nil, fmt.Errorf("%w: adding a passkey requires approval from an existing passkey", walletkit.ErrUnauthorized)
+		}
+	}
+	exclude := make([]protocol.CredentialDescriptor, len(user.Credentials))
+	for i, c := range user.Credentials {
+		exclude[i] = c.Descriptor()
+	}
+	creation, session, err := s.wa.BeginRegistration(user, webauthn.WithExclusions(exclude))
+	if err != nil {
+		return "", nil, fmt.Errorf("passkey: begin registration: %w", err)
+	}
+	id, err := s.put(ctx, Pending{Kind: "register", UserID: user.ID, Session: *session})
+	if err != nil {
+		return "", nil, err
+	}
+	return id, creation, nil
+}
+
+// FinishRegistration verifies the attestation response and stores the passkey.
+func (s *Service) FinishRegistration(ctx context.Context, ceremonyID string, response []byte) (*webauthn.Credential, error) {
+	p, err := s.take(ctx, ceremonyID, "register")
+	if err != nil {
+		return nil, err
+	}
+	user, err := s.store.User(ctx, p.UserID)
+	if err != nil {
+		return nil, fmt.Errorf("passkey: load user: %w", err)
+	}
+	parsed, err := protocol.ParseCredentialCreationResponseBytes(response)
+	if err != nil {
+		return nil, fmt.Errorf("%w: %w", walletkit.ErrInvalidProof, err)
+	}
+	cred, err := s.wa.CreateCredential(user, p.Session, parsed)
+	if err != nil {
+		return nil, fmt.Errorf("%w: %w", walletkit.ErrInvalidProof, err)
+	}
+	if !cred.Flags.UserVerified {
+		return nil, fmt.Errorf("%w: user verification required", walletkit.ErrUnauthorized)
+	}
+	if err := s.store.AddCredential(ctx, user.ID, *cred); err != nil {
+		return nil, fmt.Errorf("passkey: store credential: %w", err)
+	}
+	return cred, nil
+}
+
+// RegistrationIntent is the management intent an existing passkey approves
+// before another passkey can be added to the account.
+func RegistrationIntent(userID []byte) Intent {
+	return Intent{
+		ChainID: ManagementChain,
+		Account: base64.RawURLEncoding.EncodeToString(userID),
+		Payload: append([]byte("walletkit/passkey/add-credential/v1:"), userID...),
+		Summary: "Add a passkey to this account",
+	}
+}
+
+// BeginAuthorization returns WebAuthn request options whose challenge is bound
+// to intent. Send the options to the browser and keep the ceremony ID.
+func (s *Service) BeginAuthorization(ctx context.Context, user *User, intent Intent) (string, *protocol.CredentialAssertion, error) {
+	if err := intent.validate(); err != nil {
+		return "", nil, err
+	}
+	if len(user.Credentials) == 0 {
+		return "", nil, fmt.Errorf("%w: no active passkey", walletkit.ErrUnauthorized)
+	}
+	nonce := make([]byte, 16)
+	if _, err := rand.Read(nonce); err != nil {
+		return "", nil, err
+	}
+	expires := s.now().Add(s.ttl).Truncate(time.Second)
+	challenge := bindChallenge(s.wa.Config.RPID, user.ID, intent, nonce, expires)
+	assertion, session, err := s.wa.BeginLogin(user, webauthn.WithChallenge(challenge))
+	if err != nil {
+		return "", nil, fmt.Errorf("passkey: begin authorization: %w", err)
+	}
+	id, err := s.put(ctx, Pending{Kind: "authorize", UserID: user.ID, Session: *session, Nonce: nonce, Expires: expires})
+	if err != nil {
+		return "", nil, err
+	}
+	return id, assertion, nil
+}
+
+// FinishAuthorization verifies the assertion against the intent the server is
+// about to sign. The ceremony is consumed even when verification fails.
+func (s *Service) FinishAuthorization(ctx context.Context, ceremonyID string, intent Intent, response []byte) (*Authorization, error) {
+	if err := intent.validate(); err != nil {
+		return nil, err
+	}
+	p, err := s.take(ctx, ceremonyID, "authorize")
+	if err != nil {
+		return nil, err
+	}
+	user, err := s.store.User(ctx, p.UserID)
+	if err != nil {
+		return nil, fmt.Errorf("passkey: load user: %w", err)
+	}
+	parsed, err := protocol.ParseCredentialRequestResponseBytes(response)
+	if err != nil {
+		return nil, fmt.Errorf("%w: %w", walletkit.ErrInvalidProof, err)
+	}
+	// Recompute rather than trust the stored challenge: a modified intent
+	// produces a different challenge and the client data no longer matches.
+	session := p.Session
+	session.Challenge = base64.RawURLEncoding.EncodeToString(bindChallenge(s.wa.Config.RPID, user.ID, intent, p.Nonce, p.Expires))
+	cred, err := s.wa.ValidateLogin(user, session, parsed)
+	if err != nil {
+		return nil, fmt.Errorf("%w: %w", walletkit.ErrUnauthorized, err)
+	}
+	if cred.Authenticator.CloneWarning {
+		return nil, fmt.Errorf("%w: signature counter did not increase; possible cloned authenticator", walletkit.ErrUnauthorized)
+	}
+	if err := s.store.UpdateCredential(ctx, user.ID, *cred); err != nil {
+		return nil, fmt.Errorf("passkey: update credential: %w", err)
+	}
+	return &Authorization{
+		UserID:       user.ID,
+		CredentialID: cred.ID,
+		ChainID:      intent.ChainID,
+		Account:      intent.Account,
+		PayloadHash:  sha256.Sum256(intent.Payload),
+		ApprovedAt:   s.now(),
+	}, nil
+}
+
+// Revoke disables a passkey. Pending ceremonies using it will fail.
+func (s *Service) Revoke(ctx context.Context, userID, credentialID []byte) error {
+	return s.store.RevokeCredential(ctx, userID, credentialID)
+}
+
+func (s *Service) put(ctx context.Context, p Pending) (string, error) {
+	raw := make([]byte, 24)
+	if _, err := rand.Read(raw); err != nil {
+		return "", err
+	}
+	if p.Expires.IsZero() {
+		p.Expires = s.now().Add(s.ttl)
+	}
+	id := base64.RawURLEncoding.EncodeToString(raw)
+	if err := s.store.PutPending(ctx, id, p); err != nil {
+		return "", fmt.Errorf("passkey: store ceremony: %w", err)
+	}
+	return id, nil
+}
+
+func (s *Service) take(ctx context.Context, id, kind string) (Pending, error) {
+	p, err := s.store.TakePending(ctx, id)
+	if err != nil {
+		return Pending{}, fmt.Errorf("%w: unknown or used ceremony: %w", walletkit.ErrUnauthorized, err)
+	}
+	if p.Kind != kind {
+		return Pending{}, fmt.Errorf("%w: ceremony kind mismatch", walletkit.ErrUnauthorized)
+	}
+	if !s.now().Before(p.Expires) {
+		return Pending{}, fmt.Errorf("%w: ceremony expired", walletkit.ErrUnauthorized)
+	}
+	return p, nil
+}
+
+func (i Intent) validate() error {
+	if i.ChainID == "" || i.Account == "" || len(i.Payload) == 0 {
+		return errors.New("passkey: intent requires chain, account and payload")
+	}
+	return nil
+}
+
+// bindChallenge hashes length-prefixed fields so no two distinct intents can
+// share a challenge.
+func bindChallenge(rpID string, userID []byte, i Intent, nonce []byte, expires time.Time) []byte {
+	payload := sha256.Sum256(i.Payload)
+	h := sha256.New()
+	for _, f := range [][]byte{[]byte(challengeDomain), []byte(rpID), userID, []byte(i.ChainID), []byte(i.Account), payload[:], []byte(i.Summary), nonce} {
+		var n [4]byte
+		binary.BigEndian.PutUint32(n[:], uint32(len(f)))
+		h.Write(n[:])
+		h.Write(f)
+	}
+	var exp [8]byte
+	binary.BigEndian.PutUint64(exp[:], uint64(expires.Unix()))
+	h.Write(exp[:])
+	return h.Sum(nil)
+}
+
+// ResponseBody reads a browser response with a size limit.
+func ResponseBody(r *http.Request) ([]byte, error) {
+	var b bytes.Buffer
+	if _, err := b.ReadFrom(http.MaxBytesReader(nil, r.Body, 64<<10)); err != nil {
+		return nil, err
+	}
+	return b.Bytes(), nil
+}

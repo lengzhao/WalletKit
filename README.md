@@ -4,10 +4,11 @@
 
 ## 运行离线示例
 
-使用 Go 1.23 或更高版本，在仓库根目录执行
+使用 Go 1.26 或更高版本，在仓库根目录执行
 
 ```sh
 go run ./examples/transfer
+go run ./examples/passkey   # 浏览器打开 http://localhost:8080 进行 Passkey 演练
 go test -race ./...
 go vet ./...
 ```
@@ -26,11 +27,13 @@ proof, err := walletkit.Sign(ctx, adapter, account, tx, signer)
 
 新增签名方式时，实现 Signer 并为目标链提供匹配的验证逻辑。新增链时，实现 Adapter，可复用已有签名器。通过构造参数直接组合，无需全局注册。
 
+## Passkey 交易授权
+
+[passkey](passkey/passkey.go) 把一笔交易的规范签名字节绑定进 WebAuthn challenge，验证断言后由 `passkey.Guard` 只放行那一笔签名。篡改、重放、错误来源、未验证用户、克隆认证器和已撤销凭据都会返回 `walletkit.ErrUnauthorized`。设计说明见 [docs/authorization.md](docs/authorization.md)。
+
 ## 当前边界
 
-这是开发骨架。尚无持久化密钥库、真实链适配、WebAuthn、硬件钱包或广播服务。请勿用于真实资产。签名前的交易展示和用户授权由调用方负责，Nonce 是否已使用由链状态决定。
-
-后续接入 WebAuthn 时，适配器可将交易摘要作为 challenge，浏览器签名器返回结构化断言。验签端需验证原始 clientDataJSON、类型、challenge、来源、RP ID 哈希、用户验证标志及绑定凭据的签名。普通认证弹窗无法保证用户看到了交易明细。
+开发中，目标是 v1.0.0。尚无真实链适配、持久化密钥库和外部钱包接入，请勿用于真实资产。工作分解与兼容范围见 [docs/](docs/README.md)。
 
 ## 许可证
 
