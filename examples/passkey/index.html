@@ -86,7 +86,7 @@ async function refresh() {
   for (const c of s.credentials || []) {
     const tr = document.createElement("tr");
     tr.innerHTML = `<td><code>${c.id.slice(0, 16)}…</code></td><td>${c.signCount}</td><td>${c.backupEligible}</td><td><button>Revoke</button></td>`;
-    tr.querySelector("button").onclick = () => step(`revoke ${c.id.slice(0, 16)}…`, async () => api("/api/revoke", { id: c.id }));
+    tr.querySelector("button").onclick = () => step(`revoke ${c.id.slice(0, 16)}…`, () => authorize({ purpose: "revoke", credential: c.id }, false));
     tb.append(tr);
   }
 }

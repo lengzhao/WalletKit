@@ -20,7 +20,10 @@ import (
 	"flag"
 	"fmt"
 	"log"
+	"mime"
+	"net"
 	"net/http"
+	"net/url"
 	"sync"
 	"time"
 
@@ -69,10 +72,24 @@ type server struct {
 
 	mu       sync.Mutex
 	nonce    uint64
-	pending  map[string]transfer // authorization ceremony -> transaction
-	purpose  map[string]string   // authorization ceremony -> "tx" | "add-passkey"
+	pending  map[string]ceremony // authorization ceremony -> what it approves
 	approval *passkey.Authorization
 }
+
+// ceremony is what an open authorization ceremony approves. Entries outlive
+// the ceremony briefly so a replayed request reaches FinishAuthorization and
+// is rejected there, then they are swept.
+type ceremony struct {
+	purpose    string // "tx" | "add-passkey" | "revoke"
+	tx         transfer
+	credential []byte // for "revoke"
+	created    time.Time
+}
+
+const (
+	ceremonyRetention = 10 * time.Minute
+	maxCeremonies     = 1000
+)
 
 func main() {
 	addr := flag.String("addr", "localhost:8080", "listen address")
@@ -85,7 +102,8 @@ func main() {
 		log.Fatal(err)
 	}
 	log.Printf("WalletKit passkey demo on http://%s (rpID=%s origin=%s)", *addr, *rpID, *origin)
-	srv := &http.Server{Addr: *addr, Handler: logRequests(h), ReadHeaderTimeout: 10 * time.Second}
+	srv := &http.Server{Addr: *addr, Handler: logRequests(h), ReadHeaderTimeout: 10 * time.Second,
+		ReadTimeout: 30 * time.Second, WriteTimeout: 30 * time.Second, IdleTimeout: 2 * time.Minute}
 	log.Fatal(srv.ListenAndServe())
 }
 
@@ -102,7 +120,7 @@ func newServer(rpID, origin string) (http.Handler, error) {
 	s := &server{
 		svc: svc, store: store, signer: signer, userID: []byte("demo-user"),
 		account: account{ChainID: "demo-1", Address: hex.EncodeToString(pub), Key: pub},
-		pending: map[string]transfer{}, purpose: map[string]string{},
+		pending: map[string]ceremony{},
 	}
 	store.PutUser(passkey.User{ID: s.userID, Name: "demo", DisplayName: "WalletKit demo user"})
 
@@ -116,8 +134,44 @@ func newServer(rpID, origin string) (http.Handler, error) {
 	mux.HandleFunc("POST /api/register/finish", s.registerFinish)
 	mux.HandleFunc("POST /api/authorize/begin", s.authorizeBegin)
 	mux.HandleFunc("POST /api/authorize/finish", s.authorizeFinish)
-	mux.HandleFunc("POST /api/revoke", s.revoke)
-	return mux, nil
+	return sameOrigin(origin, mux)
+}
+
+// sameOrigin rejects cross-site and DNS-rebinding requests: POSTs must be
+// JSON from the configured origin, and Host must match it. The demo has a
+// single user and no login; a real service also needs per-user sessions.
+func sameOrigin(origin string, next http.Handler) (http.Handler, error) {
+	u, err := url.Parse(origin)
+	if err != nil || u.Host == "" {
+		return nil, fmt.Errorf("invalid origin %q", origin)
+	}
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		// Allow loopback names too: tunnels may forward with a local Host.
+		if h := hostOnly(r.Host); r.Host != u.Host && h != "localhost" && h != "127.0.0.1" && h != "::1" {
+			http.Error(w, "unexpected Host", http.StatusMisdirectedRequest)
+			return
+		}
+		if r.Method == http.MethodPost {
+			if o := r.Header.Get("Origin"); o != "" && o != origin {
+				http.Error(w, "cross-origin request", http.StatusForbidden)
+				return
+			}
+			if ct, _, _ := mime.ParseMediaType(r.Header.Get("Content-Type")); ct != "application/json" {
+				http.Error(w, "Content-Type must be application/json", http.StatusUnsupportedMediaType)
+				return
+			}
+		}
+		w.Header().Set("X-Content-Type-Options", "nosniff")
+		w.Header().Set("Content-Security-Policy", "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; frame-ancestors 'none'")
+		next.ServeHTTP(w, r)
+	}), nil
+}
+
+func hostOnly(hostport string) string {
+	if h, _, err := net.SplitHostPort(hostport); err == nil {
+		return h
+	}
+	return hostport
 }
 
 func (s *server) user(ctx context.Context) *passkey.User {
@@ -143,7 +197,7 @@ func (s *server) registerBegin(w http.ResponseWriter, r *http.Request) {
 	approval := s.approval
 	s.approval = nil
 	s.mu.Unlock()
-	id, opts, err := s.svc.BeginRegistration(r.Context(), s.user(r.Context()), approval)
+	id, opts, err := s.svc.BeginRegistration(r.Context(), s.userID, approval)
 	if err != nil {
 		fail(w, err)
 		return
@@ -174,33 +228,41 @@ func (s *server) intent(t transfer) (passkey.Intent, error) {
 		Summary: fmt.Sprintf("Send %d to %s on %s (nonce %d)", t.Amount, t.To, s.account.ChainID, t.Nonce)}, nil
 }
 
-// authorizeBegin starts either a transaction approval or an "add passkey" approval.
+// authorizeBegin starts a transaction, "add passkey" or "revoke passkey" approval.
 func (s *server) authorizeBegin(w http.ResponseWriter, r *http.Request) {
 	var req struct {
-		Purpose string `json:"purpose"`
-		To      string `json:"to"`
-		Amount  uint64 `json:"amount"`
+		Purpose    string `json:"purpose"`
+		To         string `json:"to"`
+		Amount     uint64 `json:"amount"`
+		Credential string `json:"credential"`
 	}
 	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096)).Decode(&req); err != nil {
 		fail(w, err)
 		return
 	}
-	var (
-		intent passkey.Intent
-		tx     transfer
-		err    error
-	)
-	if req.Purpose == "add-passkey" {
-		intent = passkey.RegistrationIntent(s.userID)
-	} else {
+	c := ceremony{purpose: req.Purpose, created: time.Now()}
+	switch req.Purpose {
+	case "add-passkey", "revoke":
+	case "tx":
 		s.mu.Lock()
 		s.nonce++
-		tx = transfer{To: req.To, Amount: req.Amount, Nonce: s.nonce}
+		c.tx = transfer{To: req.To, Amount: req.Amount, Nonce: s.nonce}
 		s.mu.Unlock()
-		if intent, err = s.intent(tx); err != nil {
-			fail(w, err)
+	default:
+		fail(w, fmt.Errorf("unknown purpose %q", req.Purpose))
+		return
+	}
+	if req.Purpose == "revoke" {
+		var err error
+		if c.credential, err = base64.RawURLEncoding.DecodeString(req.Credential); err != nil || len(c.credential) == 0 {
+			fail(w, errors.New("credential id required"))
 			return
 		}
+	}
+	intent, err := s.intentFor(c, false)
+	if err != nil {
+		fail(w, err)
+		return
 	}
 	id, opts, err := s.svc.BeginAuthorization(r.Context(), s.user(r.Context()), intent)
 	if err != nil {
@@ -208,8 +270,20 @@ func (s *server) authorizeBegin(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.mu.Lock()
-	s.pending[id], s.purpose[id] = tx, req.Purpose
+	for k, v := range s.pending {
+		if time.Since(v.created) > ceremonyRetention {
+			delete(s.pending, k)
+		}
+	}
+	full := len(s.pending) >= maxCeremonies
+	if !full {
+		s.pending[id] = c
+	}
 	s.mu.Unlock()
+	if full {
+		fail(w, errors.New("too many open ceremonies"))
+		return
+	}
 	reply(w, map[string]any{"ceremony": id, "options": opts, "summary": intent.Summary})
 }
 
@@ -223,29 +297,32 @@ func (s *server) authorizeFinish(w http.ResponseWriter, r *http.Request) {
 	}
 	id := r.URL.Query().Get("ceremony")
 	s.mu.Lock()
-	tx, purpose := s.pending[id], s.purpose[id]
-	// Entries stay so a replayed request reaches FinishAuthorization and is
-	// rejected there; a production server would expire them with the ceremony.
+	c, ok := s.pending[id]
 	s.mu.Unlock()
-
-	var intent passkey.Intent
-	if purpose == "add-passkey" {
-		intent = passkey.RegistrationIntent(s.userID)
-	} else {
-		if r.URL.Query().Get("tamper") == "1" {
-			tx.Amount *= 100
-		}
-		if intent, err = s.intent(tx); err != nil {
-			fail(w, err)
-			return
-		}
+	if !ok {
+		fail(w, fmt.Errorf("%w: unknown or used ceremony", walletkit.ErrUnauthorized))
+		return
+	}
+	intent, err := s.intentFor(c, r.URL.Query().Get("tamper") == "1")
+	if err != nil {
+		fail(w, err)
+		return
 	}
 	auth, err := s.svc.FinishAuthorization(r.Context(), id, intent, body)
 	if err != nil {
 		fail(w, err)
 		return
 	}
-	if purpose == "add-passkey" {
+	tx := c.tx
+	switch c.purpose {
+	case "revoke":
+		if err := s.svc.Revoke(r.Context(), s.userID, c.credential, auth); err != nil {
+			fail(w, err)
+			return
+		}
+		reply(w, map[string]any{"revoked": base64.RawURLEncoding.EncodeToString(c.credential)})
+		return
+	case "add-passkey":
 		s.mu.Lock()
 		s.approval = auth
 		s.mu.Unlock()
@@ -263,23 +340,20 @@ func (s *server) authorizeFinish(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
-func (s *server) revoke(w http.ResponseWriter, r *http.Request) {
-	var req struct {
-		ID string `json:"id"`
+// intentFor rebuilds what c approves. With tamper the amount is changed, to
+// show that an approval does not carry over to a different transaction.
+func (s *server) intentFor(c ceremony, tamper bool) (passkey.Intent, error) {
+	switch c.purpose {
+	case "add-passkey":
+		return passkey.RegistrationIntent(s.userID), nil
+	case "revoke":
+		return passkey.RevokeIntent(s.userID, c.credential), nil
 	}
-	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096)).Decode(&req); err != nil {
-		fail(w, err)
-		return
+	tx := c.tx
+	if tamper {
+		tx.Amount *= 100
 	}
-	id, err := base64.RawURLEncoding.DecodeString(req.ID)
-	if err == nil {
-		err = s.svc.Revoke(r.Context(), s.userID, id)
-	}
-	if err != nil {
-		fail(w, err)
-		return
-	}
-	reply(w, map[string]any{"revoked": req.ID})
+	return s.intent(tx)
 }
 
 func reply(w http.ResponseWriter, v any) {

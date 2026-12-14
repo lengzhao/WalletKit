@@ -4,6 +4,8 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
+	"slices"
 	"sync"
 	"time"
 
@@ -54,12 +56,18 @@ func (m *MemStore) User(_ context.Context, id []byte) (*User, error) {
 	return &c, nil
 }
 
-func (m *MemStore) AddCredential(_ context.Context, id []byte, c webauthn.Credential) error {
+func (m *MemStore) AddCredential(_ context.Context, id []byte, c webauthn.Credential, approver []byte) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	u, ok := m.users[string(id)]
 	if !ok {
 		return ErrNotFound
+	}
+	if approver == nil && len(u.user.Credentials) > 0 {
+		return fmt.Errorf("%w: account already has a passkey", ErrConflict)
+	}
+	if approver != nil && !slices.ContainsFunc(u.user.Credentials, func(e webauthn.Credential) bool { return bytes.Equal(e.ID, approver) }) {
+		return fmt.Errorf("%w: approving passkey is no longer active", ErrConflict)
 	}
 	for _, r := range u.revoked {
 		if bytes.Equal(r, c.ID) {
@@ -81,6 +89,9 @@ func (m *MemStore) UpdateCredential(_ context.Context, id []byte, c webauthn.Cre
 	if u, ok := m.users[string(id)]; ok {
 		for i, e := range u.user.Credentials {
 			if bytes.Equal(e.ID, c.ID) {
+				if c.Authenticator.SignCount < e.Authenticator.SignCount {
+					return errors.New("passkey: signature counter went backwards")
+				}
 				u.user.Credentials[i] = c
 				return nil
 			}

@@ -73,10 +73,11 @@ func (a *Authenticator) sign(authData, clientData []byte) []byte {
 
 // Create answers navigator.credentials.create with "none" attestation.
 func (a *Authenticator) Create(opts *protocol.CredentialCreation) []byte {
-	pub := a.Key.PublicKey
-	x, y := make([]byte, 32), make([]byte, 32)
-	pub.X.FillBytes(x)
-	pub.Y.FillBytes(y)
+	raw, err := a.Key.PublicKey.Bytes() // 0x04 || X || Y
+	if err != nil {
+		panic(err)
+	}
+	x, y := raw[1:33], raw[33:]
 	cose, err := webauthncbor.Marshal(map[int]any{1: 2, 3: int(webauthncose.AlgES256), -1: 1, -2: x, -3: y})
 	if err != nil {
 		panic(err)
