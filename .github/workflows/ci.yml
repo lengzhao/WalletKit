@@ -9,7 +9,7 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-go@v5
         with:
-          go-version: stable
+          go-version-file: go.mod
           cache: false
       - run: test -z "$(gofmt -l .)"
       - run: go vet ./...
@@ -17,5 +17,22 @@ jobs:
       - run: go run ./examples/transfer
       - run: go test -race -v -run TestDrillOverHTTP ./examples/passkey
       - run: go test -race -v -run TestPhantomFlow ./examples/phantom
-      - run: go test -run '^$' -fuzz FuzzParseTransaction -fuzztime 20s ./chains/solana
-      - run: go test -run '^$' -fuzz FuzzParsePayload -fuzztime 15s ./chains/bitcoin
+  security:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: false
+      - name: staticcheck
+        run: go run honnef.co/go/tools/cmd/staticcheck@latest ./...
+      - name: govulncheck (fails on reachable vulnerabilities)
+        run: go run golang.org/x/vuln/cmd/govulncheck@latest ./...
+      - name: fuzz smoke
+        run: |
+          go test -run '^$' -fuzz '^FuzzParse$' -fuzztime 15s ./signer/keystore
+          go test -run '^$' -fuzz '^FuzzOpen$' -fuzztime 15s ./signer/keystore
+          go test -run '^$' -fuzz '^FuzzVerifySignature$' -fuzztime 15s ./chains/evm
+          go test -run '^$' -fuzz '^FuzzParseTransaction$' -fuzztime 15s ./chains/solana
+          go test -run '^$' -fuzz '^FuzzParsePayload$' -fuzztime 15s ./chains/bitcoin

@@ -225,8 +225,11 @@ type KeySigner struct{ key *ecdsa.PrivateKey }
 
 // NewKeySigner wraps key. Use crypto.GenerateKey or crypto.HexToECDSA to obtain one.
 func NewKeySigner(key *ecdsa.PrivateKey) (*KeySigner, error) {
-	if key == nil || key.D == nil || key.D.Sign() <= 0 {
+	if key == nil || key.Curve != crypto.S256() {
 		return nil, errors.New("invalid private key")
+	}
+	if _, err := crypto.ToECDSA(crypto.FromECDSA(key)); err != nil {
+		return nil, fmt.Errorf("invalid private key: %w", err)
 	}
 	return &KeySigner{key}, nil
 }

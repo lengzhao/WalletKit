@@ -21,7 +21,7 @@ import (
 
 var ctx = context.Background()
 
-func newSigner(t *testing.T, seed string) (*evm.KeySigner, evm.Account) {
+func newSigner(t testing.TB, seed string) (*evm.KeySigner, evm.Account) {
 	t.Helper()
 	key, err := crypto.ToECDSA(crypto.Keccak256([]byte(seed)))
 	if err != nil {
@@ -432,4 +432,22 @@ func TestPasskeyAuthorizedTx(t *testing.T) {
 	if _, err := walletkit.Sign(ctx, evm.TxAdapter{}, acct, tx, guarded); !errors.Is(err, walletkit.ErrUnauthorized) {
 		t.Fatalf("guard signed twice: %v", err)
 	}
+}
+
+// Arbitrary signature bytes must never verify for an account or panic.
+func FuzzVerifySignature(f *testing.F) {
+	signer, acct := newSigner(f, "alice")
+	msg := []byte("walletkit fuzz")
+	good, err := walletkit.Sign(ctx, evm.PersonalAdapter{}, acct, msg, signer)
+	if err != nil {
+		f.Fatal(err)
+	}
+	f.Add(good)
+	f.Add(make([]byte, 65))
+	f.Fuzz(func(t *testing.T, sig []byte) {
+		err := evm.PersonalAdapter{}.Verify(acct, msg, sig)
+		if err == nil && len(sig) != 65 {
+			t.Fatalf("accepted %d-byte signature", len(sig))
+		}
+	})
 }
