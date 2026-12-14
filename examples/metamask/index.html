@@ -1,0 +1,144 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>WalletKit · MetaMask on Sepolia</title>
+<style>
+  body { font: 15px/1.5 system-ui, sans-serif; max-width: 760px; margin: 2rem auto; padding: 0 1rem; color: #222; }
+  fieldset { border: 1px solid #ccc; border-radius: 6px; margin: 1rem 0; }
+  button { margin: .25rem .5rem .25rem 0; padding: .35rem .8rem; }
+  input { width: 26rem; max-width: 100%; }
+  pre { background: #f5f5f5; padding: .75rem; border-radius: 6px; white-space: pre-wrap; word-break: break-all; }
+  .ok { color: #0a7d2c; } .bad { color: #b3261e; }
+</style>
+</head>
+<body>
+<h1>WalletKit · MetaMask on Sepolia</h1>
+
+<fieldset>
+  <legend>1. Wallet (EIP-6963)</legend>
+  <div id="wallets">Looking for wallets…</div>
+  <p>Account: <code id="account">not connected</code> · Chain: <code id="chain">–</code></p>
+</fieldset>
+
+<fieldset>
+  <legend>2. Send transaction (eth_sendTransaction)</legend>
+  <label>To <input id="to" placeholder="blank = send to yourself"></label><br>
+  <label>Value (ETH) <input id="value" value="0" style="width:8rem"></label><br>
+  <button data-kind="tx" disabled>Send</button>
+  <small>The server waits for the receipt and checks sender, recipient, value and data.</small>
+</fieldset>
+
+<fieldset>
+  <legend>3. Sign messages</legend>
+  <button data-kind="personal" disabled>personal_sign</button>
+  <button data-kind="typed" disabled>eth_signTypedData_v4</button>
+  <small>Click “Reject” in MetaMask to see ErrRejected (4001).</small>
+</fieldset>
+
+<h3>Log</h3>
+<pre id="log"></pre>
+
+<script>
+const $ = id => document.getElementById(id);
+const providers = new Map();
+let provider = null, account = null, config = null;
+
+function log(msg, cls) {
+  const line = document.createElement('div');
+  if (cls) line.className = cls;
+  line.textContent = `[${new Date().toLocaleTimeString()}] ${msg}`;
+  $('log').prepend(line);
+}
+
+async function api(path, body) {
+  const res = await fetch(path, body ? { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) } : undefined);
+  const data = await res.json();
+  if (!res.ok) { const e = new Error(data.error); e.class = data.class; throw e; }
+  return data;
+}
+
+// EIP-6963: wallets announce themselves; no reliance on window.ethereum.
+window.addEventListener('eip6963:announceProvider', e => {
+  providers.set(e.detail.info.uuid, e.detail);
+  renderWallets();
+});
+
+function renderWallets() {
+  const box = $('wallets');
+  box.textContent = '';
+  const list = [...providers.values()].sort((a, b) => (b.info.rdns === 'io.metamask') - (a.info.rdns === 'io.metamask'));
+  for (const d of list) {
+    const b = document.createElement('button');
+    const img = document.createElement('img');
+    img.src = d.info.icon; img.width = img.height = 18; img.style.verticalAlign = 'middle';
+    b.append(img, ` Connect ${d.info.name} (${d.info.rdns})`);
+    b.onclick = () => connect(d).catch(err => log(`connect failed: ${err.code ?? ''} ${err.message}`, 'bad'));
+    box.append(b);
+  }
+}
+
+async function connect(detail) {
+  provider = detail.provider;
+  const accounts = await provider.request({ method: 'eth_requestAccounts' });
+  setAccount(accounts);
+  await switchChain();
+  provider.on?.('accountsChanged', setAccount);
+  provider.on?.('chainChanged', id => { $('chain').textContent = id; });
+  document.querySelectorAll('button[data-kind]').forEach(b => b.disabled = false);
+  log(`connected ${detail.info.name}`, 'ok');
+}
+
+function setAccount(accounts) {
+  account = accounts[0] || null;
+  $('account').textContent = account || 'not connected';
+}
+
+async function switchChain() {
+  try {
+    await provider.request({ method: 'wallet_switchEthereumChain', params: [{ chainId: config.chainId }] });
+  } catch (err) {
+    if (err.code !== 4902) throw err;
+    await provider.request({ method: 'wallet_addEthereumChain', params: [{
+      chainId: config.chainId, chainName: config.chainName, rpcUrls: config.rpcUrls,
+      nativeCurrency: { name: 'Sepolia Ether', symbol: 'ETH', decimals: 18 },
+      blockExplorerUrls: [config.explorer],
+    }] });
+  }
+  $('chain').textContent = await provider.request({ method: 'eth_chainId' });
+}
+
+async function run(kind) {
+  if (!account) return log('connect a wallet first', 'bad');
+  if ((await provider.request({ method: 'eth_chainId' })) !== config.chainId) await switchChain();
+  const prep = await api('/api/prepare', { kind, from: account, to: $('to').value.trim(), value: $('value').value.trim() });
+  log(`${prep.method} → wallet`);
+  const body = { id: prep.id };
+  try {
+    body.result = await provider.request({ method: prep.method, params: prep.params });
+    log(`wallet returned ${body.result}`);
+    if (kind === 'tx') log('waiting for receipt…');
+  } catch (err) {
+    body.error = { code: err.code ?? 0, message: err.message ?? String(err) };
+  }
+  try {
+    const res = await api('/api/finish', body);
+    if (kind === 'tx') log(`${res.status} in block ${res.block}: ${res.link}`, res.status === 'success' ? 'ok' : 'bad');
+    else log(`${kind} signature verified for ${res.signer}`, 'ok');
+  } catch (err) {
+    log(`${err.class}: ${err.message}`, 'bad');
+  }
+}
+
+document.querySelectorAll('button[data-kind]').forEach(b => {
+  b.onclick = () => run(b.dataset.kind).catch(err => log(err.message, 'bad'));
+});
+
+api('/api/config').then(c => {
+  config = c;
+  window.dispatchEvent(new Event('eip6963:requestProvider'));
+  setTimeout(() => { if (!providers.size) $('wallets').textContent = 'No EIP-6963 wallet found. Install MetaMask and reload.'; }, 800);
+});
+</script>
+</body>
+</html>
