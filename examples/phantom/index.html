@@ -1,0 +1,136 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>WalletKit Phantom demo (devnet)</title>
+<style>
+  body { font: 15px/1.5 system-ui, sans-serif; max-width: 760px; margin: 2rem auto; padding: 0 1rem; color: #1f2328; }
+  h1 { font-size: 1.4rem; } h2 { font-size: 1.05rem; margin-top: 1.6rem; }
+  button { font: inherit; padding: .4rem .8rem; margin: .2rem .3rem .2rem 0; cursor: pointer; }
+  input, select { font: inherit; padding: .3rem; }
+  input.addr { width: 100%; box-sizing: border-box; }
+  pre { background: #f6f8fa; padding: .8rem; overflow-x: auto; font-size: 13px; white-space: pre-wrap; word-break: break-all; }
+  .ok { color: #1a7f37; } .err { color: #cf222e; }
+</style>
+</head>
+<body>
+<h1>WalletKit Phantom demo (devnet)</h1>
+<p>Before you start: in Phantom open Settings → Developer Settings, enable <b>Testnet Mode</b> and choose <b>Solana Devnet</b>.
+Get test SOL at <a href="https://faucet.solana.com" target="_blank" rel="noopener">faucet.solana.com</a> (the RPC airdrop is closed).
+Phantom only signs; the Go server checks the signed transaction and broadcasts it through devnet RPC.</p>
+
+<h2>1. Connect</h2>
+<button id="connect">Connect Phantom</button> <span id="who">not connected</span>
+
+<h2>2. Sign a message</h2>
+<button id="msg">signMessage</button>
+
+<h2>3. Transfer</h2>
+<label>to <input id="to" class="addr" placeholder="recipient address (defaults to yourself)"></label><br>
+<label>lamports <input id="lamports" type="number" value="1000" min="1" max="100000000"></label>
+<label>format <select id="version"><option>legacy</option><option>v0</option></select></label><br>
+<button id="send">signTransaction and broadcast</button>
+
+<h2>Log</h2>
+<pre id="log"></pre>
+
+<script>
+const CHAIN = "solana:devnet";
+const $ = (id) => document.getElementById(id);
+const b64 = {
+  enc: (bytes) => btoa(String.fromCharCode(...bytes)),
+  dec: (s) => Uint8Array.from(atob(s), (c) => c.charCodeAt(0)),
+};
+function log(msg, cls) {
+  const line = document.createElement("div");
+  if (cls) line.className = cls;
+  line.textContent = `[${new Date().toLocaleTimeString()}] ${msg}`;
+  $("log").appendChild(line);
+}
+async function api(path, body) {
+  const r = await fetch(path, body === undefined ? {} : { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+  const j = await r.json();
+  if (!r.ok) throw Object.assign(new Error(j.error), { status: r.status, rejected: j.rejected });
+  return j;
+}
+// walletError keeps what the wallet raised so the server can classify it
+// (code 4001 = user rejected).
+const walletError = (e) => ({ code: e?.code ?? e?.error?.code ?? 0, message: String(e?.message ?? e) });
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+// Wallet Standard discovery without a library.
+const wallets = [];
+const registry = { register: (...ws) => { wallets.push(...ws); return () => {}; } };
+window.addEventListener("wallet-standard:register-wallet", (e) => e.detail(registry));
+window.dispatchEvent(new CustomEvent("wallet-standard:app-ready", { detail: registry }));
+
+let wallet, account;
+
+$("connect").onclick = async () => {
+  wallet = wallets.find((w) => w.name === "Phantom" && w.features["solana:signTransaction"]);
+  if (!wallet) return log("Phantom (Wallet Standard) not found. Install or unlock the extension and reload.", "err");
+  try {
+    const { accounts } = await wallet.features["standard:connect"].connect();
+    account = accounts[0];
+    $("who").textContent = account.address;
+    log(`connected ${account.address} with ${wallet.name} ${wallet.version}; chains ${(account.chains || []).join(", ")}`, "ok");
+    if (!$("to").value) $("to").value = account.address;
+  } catch (e) {
+    log(`connect failed: ${walletError(e).message} (code ${walletError(e).code})`, "err");
+  }
+};
+
+$("msg").onclick = async () => {
+  if (!account) return log("connect first", "err");
+  const p = await api("/api/message/prepare", { address: account.address });
+  log(`signMessage request:\n${p.message}`);
+  let result;
+  try {
+    const [out] = await wallet.features["solana:signMessage"].signMessage({ account, message: new TextEncoder().encode(p.message) });
+    result = { id: p.id, signed: b64.enc(out.signature), signedMsg: b64.enc(out.signedMessage) };
+  } catch (e) {
+    result = { id: p.id, error: walletError(e) };
+  }
+  try {
+    const v = await api("/api/message/verify", result);
+    log(`server verified signature from ${v.verified}`, "ok");
+  } catch (e) {
+    log(`${e.rejected ? "user rejected" : "server refused"} (${e.status}): ${e.message}`, "err");
+  }
+};
+
+$("send").onclick = async () => {
+  if (!account) return log("connect first", "err");
+  let p;
+  try {
+    p = await api("/api/transfer/prepare", { address: account.address, to: $("to").value || account.address, lamports: Number($("lamports").value), version: $("version").value });
+  } catch (e) {
+    return log(`prepare failed: ${e.message}`, "err");
+  }
+  log(`signTransaction request: ${p.summary}`);
+  let result;
+  try {
+    const [out] = await wallet.features["solana:signTransaction"].signTransaction({ account, chain: CHAIN, transaction: b64.dec(p.transaction) });
+    result = { id: p.id, signed: b64.enc(out.signedTransaction) };
+  } catch (e) {
+    result = { id: p.id, error: walletError(e) };
+  }
+  let sent;
+  try {
+    sent = await api("/api/transfer/submit", result);
+  } catch (e) {
+    return log(`${e.rejected ? "user rejected" : "server refused"} (${e.status}): ${e.message}`, "err");
+  }
+  log(`broadcast ${sent.signature}\n${sent.explorer}`, "ok");
+  for (let i = 0; i < 60; i++) {
+    const s = await api(`/api/transfer/status?signature=${sent.signature}`);
+    if (s.status === "failed") return log(`failed on chain in slot ${s.slot}: ${JSON.stringify(s.error)}`, "err");
+    if (s.status === "confirmed" || s.status === "finalized") return log(`${s.status} in slot ${s.slot}`, "ok");
+    await sleep(2000);
+  }
+  log("not confirmed after 2 minutes; check the explorer link", "err");
+};
+</script>
+</body>
+</html>
