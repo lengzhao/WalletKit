@@ -9,6 +9,7 @@
 ```sh
 go run ./examples/transfer
 go run ./examples/passkey   # 浏览器打开 http://localhost:8080 进行 Passkey 演练
+go run ./examples/unisat    # 浏览器打开 http://localhost:8082，UniSat 在 signet 上签名与广播
 go test -race ./...
 go vet ./...
 ```
@@ -33,7 +34,7 @@ proof, err := walletkit.Sign(ctx, adapter, account, tx, signer)
 
 ## 当前边界
 
-开发中，目标是 v1.0.0。尚无真实链适配、持久化密钥库和外部钱包接入，请勿用于真实资产。工作分解与兼容范围见 [docs/](docs/README.md)。
+开发中，目标是 v1.0.0。已有 Bitcoin（P2WPKH / P2TR PSBT，UniSat，见 [docs/bitcoin.md](docs/bitcoin.md)）；其余链、持久化密钥库仍在开发，请勿用于真实资产。工作分解与兼容范围见 [docs/](docs/README.md)。
 
 ## 许可证
 

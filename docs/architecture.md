@@ -10,7 +10,7 @@
   ├── Adapter[T,K,P]   每条链一个：规范签名字节 + 独立验签
   │     chains/evm      EIP-1559 / EIP-712 / personal_sign       (计划)
   │     chains/solana   legacy + v0 message                      (计划)
-  │     chains/bitcoin  PSBT, P2WPKH / P2TR                      (计划)
+  │     chains/bitcoin  PSBT, P2WPKH / P2TR（见 bitcoin.md）
   │
   ├── Signer[P]        谁持有密钥谁实现
   │     signer/ed25519mem   内存临时密钥（测试/示例）
