@@ -8,19 +8,19 @@
   ├── walletkit.Sign(ctx, Adapter, Account, Tx, Signer)   核心：准备 → 签名 → 本地验签
   │
   ├── Adapter[T,K,P]   每条链一个：规范签名字节 + 独立验签
-  │     chains/evm      EIP-1559 / EIP-712 / personal_sign       (计划)
+  │     chains/evm      EIP-1559 / EIP-712 / personal_sign       (见 evm.md)
   │     chains/solana   legacy + v0 message                      (计划)
   │     chains/bitcoin  PSBT, P2WPKH / P2TR                      (计划)
   │
   ├── Signer[P]        谁持有密钥谁实现
   │     signer/ed25519mem   内存临时密钥（测试/示例）
   │     signer/keystore     加密密钥库（计划）
-  │     外部钱包            MetaMask / Phantom / UniSat 在浏览器签名，Go 侧只验签（计划）
+  │     外部钱包            MetaMask / Phantom / UniSat 在浏览器签名，Go 侧只验签（MetaMask 已完成，其余计划）
   │
   └── passkey          WebAuthn 交易授权：Service + Guard(Signer)
 ```
 
-核心包只依赖标准库；`passkey` 依赖 go-webauthn（要求 Go ≥ 1.26）。新增链只实现 Adapter，新增密钥来源只实现 Signer，通过构造参数组合，没有全局注册表。
+核心包只依赖标准库；`passkey` 依赖 go-webauthn（要求 Go ≥ 1.26），`chains/evm` 依赖 go-ethereum。新增链只实现 Adapter，新增密钥来源只实现 Signer，通过构造参数组合，没有全局注册表。
 
 ## 核心接口
 

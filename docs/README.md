@@ -5,6 +5,7 @@
 | [architecture.md](architecture.md) | 分层、核心接口、错误分类、签名流程 | v1，待负责人审阅 |
 | [authorization.md](authorization.md) | Passkey 授权与各链最终签名的关系（授权者 / 最终签名者 / 绑定对象）、威胁模型 | v1，待负责人审阅 |
 | [compatibility.md](compatibility.md) | 钱包 / 链 / 测试网 / 平台兼容矩阵与核实证据 | 范围已确认（方案 A）；限制项均附来源或实测记录（2026-12-14）；“已验证”状态待真机验收 |
+| [evm.md](evm.md) | EVM 签名字节、广播回执、MetaMask 接入、测试清单与真机演练步骤 | 代码完成，待真机 |
 | [passkey-drill.md](passkey-drill.md) | Passkey 真机演练脚本与记录模板 | 可执行 |
 | [roadmap.md](roadmap.md) | v1.0.0 工作分解、依赖与验收映射 | v1 |
 
