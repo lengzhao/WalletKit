@@ -1,0 +1,97 @@
+# GoChainKit 集成（账户 v3）
+
+`chains/gochainkit` 是独立 Go 模块（`github.com/lengzhao/WalletKit/chains/gochainkit`），用 WalletKit 的 `Sign` 流程签 GoChainKit 分片平台的账户 v3 交易。对齐 GoChainKit `docs/sharding/wallet.md`（分片 07）。
+
+## 复用而不重写
+
+| 内容 | 来源 |
+|---|---|
+| 交易类型与规范编码 | GoChainKit `model/account.Transaction`（`SigningPayload`，`json.Marshal`） |
+| 签名域 | `account.Domain(ShardChainID)` = `{Chain, "account/tx", "3"}` |
+| 交易 ID | `account.Wrap(tx, chain)`：`sha256("gochainkit/account/tx/v3\0" ‖ chain ‖ JSON)` |
+| 密钥与签名 | GoChainKit `keystore`（加密文件 / 内存）+ `keystore/signer`，私钥不出 GoChainKit 签名器 |
+| 本地验签 | `keystore/ed25519.Verifier`，与节点同一实现 |
+| 回执格式 | `account.TransferReceipt`、`account.DecodeReceipt`、`cap/shard.DecodeEnvelope` |
+
+## 依赖方向
+
+```
+WalletKit 核心 + passkey  ◀──  chains/gochainkit（独立 go.mod） ──▶  GoChainKit
+```
+
+- WalletKit 根模块不依赖 GoChainKit：`go list -m all` 在根目录不含 GoChainKit。
+- GoChainKit 不导入 WalletKit。
+- 只有需要 GoChainKit 的应用才引入此模块。模块内 `replace github.com/lengzhao/WalletKit => ../..` 只在本仓库开发时生效；外部使用时按 `require` 的版本解析。
+
+## 用法
+
+```go
+gw := &gochainkit.Gateway{Base: "http://127.0.0.1:47999"}
+p, _ := gw.Platform(ctx)                       // 各片 ShardChainID 与费表
+ks, _ := kssigner.New(kssigner.Config{KeyID: "account-000"}, kssigner.Deps{Store: encryptedStore})
+acct, _ := p.KeystoreAccount(ctx, ks)           // 同一地址在每条链上各有独立账户
+signer := gochainkit.KeystoreSigner{S: ks}
+
+tx := gochainkit.Tx{Kind: account.KindTransfer, Shard: account.ShardID(1), Nonce: n + 1, To: to, Amount: 100}
+tx.Fee, _ = p.Quote(tx)                         // 按执行链报价
+signed, err := gochainkit.Sign(ctx, p, acct, tx, signer)          // 可换成 passkey.Guard(signer, auth)
+adm, err := gw.Submit(ctx, signed)              // 网关按签名中的 Shard 路由，节点解码并验签
+receipt, err := gw.Wait(ctx, signed)            // 等确认，并用 CheckReceipt 核对回执属于这笔交易
+```
+
+签名前拒绝（不调用签名器）：缺少 `Shard`、片号或目的片超出平台、目的片等于执行片、费用低于执行链报价、nonce 为 0、账户不属于该平台、地址与公钥不符、交易公钥不是账户公钥。
+
+`KeystoreSigner` 只签账户 v3 的签名信封（`Purpose = "account/tx"`、`Version = "3"`），不会被用来签共识投票等其他域。
+
+## 授权与链上签名
+
+| | 谁 | 签什么 |
+|---|---|---|
+| 链上签名（必需） | GoChainKit 账户密钥 `ed25519/gck-domain-v1`，在 GoChainKit keystore 内 | 执行链域下的规范交易 JSON，节点验签 |
+| 授权（可选） | 用户 passkey（WebAuthn，UV） | `Adapter.SigningBytes`：信封 = 前缀 ‖ 执行链 ID ‖ 用途 ‖ 版本 ‖ 规范交易，覆盖片号、目的片、费用、nonce、金额 |
+
+`passkey.Guard(KeystoreSigner, auth)` 只在信封与批准内容一致时才调用 keystore，且以 Store 为准只能用一次。批准后改片号、费用或 nonce 返回 `ErrUnauthorized`，keystore 不会被调用。不用 passkey 时直接传 `KeystoreSigner`。
+
+## 回执核对
+
+`CheckReceipt` / `Gateway.Wait` 要求回执与交易 ID 和执行片一致，并且有区块：
+
+- 链内转账：`TransferReceipt`；
+- 跨片转账：回执携带首跳信封，核对 `Origin` = 执行片、`OriginTx` = 交易 ID、`Dst` = 目的片，以及付款方、收款方和金额。它只证明源链扣款并发出了消息，**不证明目的链到账**。
+- 合约：`account.Receipt`。
+
+## 测试
+
+```sh
+cd chains/gochainkit && go test -race ./...    # 单元：节点引擎验签、篡改、签名前拒绝、回执、passkey
+scripts/gochainkit-e2e.sh                       # 真实节点：克隆 go.mod 锁定的 GoChainKit，起 2 片 × 1 节点 + 网关
+```
+
+| 测试 | 覆盖 |
+|---|---|
+| `TestNodeVerifiesExplicitShardTransaction` | 用 GoChainKit keystore 签 shard 1 转账和 0→1 跨片；执行片的 `account.Engine.DecodeTransaction` 接受，交易 ID 一致；另一片返回 `WrongShardError{Expected}` |
+| `TestNodeRejectsTampering` | 签名后改 / 删 `Shard`，改 / 删 `DstShard`，改 `Fee`（升或降）、`Nonce`、`Amount`，节点均拒绝；用他链 ID 签名，节点和 Adapter 都拒绝 |
+| `TestRejectedBeforeSigning` | 10 种非法请求在签名器被调用前失败 |
+| `TestKeystoreSignerScope` | 原始字节、其他用途的域、带尾随字节的信封都被拒签 |
+| `TestCheckReceipt`、`TestCheckCrossShardReceipt` | 回执属于其他交易、其他片、无区块、类型不符，或信封的来源、交易、目的、金额、收款方不符时拒绝 |
+| `TestOptionalPasskeyAuthorization` | passkey 批准后改片号、费用、nonce 被拒；批准的交易签一次且节点接受；第二次使用和过期被拒；不用 passkey 也能签 |
+| `TestLiveNetwork`（e2e 脚本） | 见下 |
+
+### 实测记录（2026-12-14，本机，GoChainKit 3e05f53，2 片 × 1 节点，费表：片 0 为 1/3，片 1 为 2/5）
+
+`scripts/gochainkit-e2e.sh` 一次通过，证据为 19 条（`evidence.jsonl`）：
+
+| 步骤 | 结果 |
+|---|---|
+| shard 1 转账 100，keystore 签名 | 确认并取得回执（`transfer: true`）；片 1 余额 1000000000000 → 999999999898（100 + 费用 2），nonce 1；片 0 不变 |
+| 同一笔重复提交 | 不重复执行，nonce 不变 |
+| 每笔提交前，先提交改过 `Shard` / `Fee` / `Nonce` / `Amount` 的副本 | 节点都返回 HTTP 400 `invalid_input`（3 笔 × 4 项） |
+| passkey 批准 shard 0 转账 70，再试用于 shard 1 | `ErrUnauthorized`，keystore 未被调用 |
+| passkey 批准的 shard 0 转账 | 确认并取得回执；片 0 余额 −71（费用 1）；再用一次同一批准返回 `ErrUnauthorized` |
+| 0→1 跨片 30 | 片 0 确认，回执信封与交易绑定；片 0 余额 −33（费用 3），nonce +1；目的链到账不判定 |
+
+CI 的 `gochainkit` 任务进入嵌套模块运行 `go vet` 和 `go test -race`，再跑同一个 e2e 脚本，并把证据作为 artifact 上传。
+
+## 单列跟踪：跨片终局（依赖 GoChainKit S6）
+
+目的链到账、按交易 ID 绑定规范块的逐跳状态（已包含 / 已到账 / 已终局）、重组撤销，都依赖 S6 的查询接口。本模块目前只核对源链回执和首跳信封，不判定到账。S6 合并后补充 `Gateway` 的逐跳查询和演练，不阻塞本阶段。

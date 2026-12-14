@@ -16,3 +16,30 @@ jobs:
       - run: go test -race ./...
       - run: go run ./examples/transfer
       - run: go test -race -v -run TestDrillOverHTTP ./examples/passkey
+
+  # chains/gochainkit is a nested module: the root ./... does not include it.
+  gochainkit:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: chains/gochainkit
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: stable
+          cache: false
+      - run: go mod verify
+      - run: go vet ./...
+      - run: go test -race -count=1 -v ./...
+      - name: Real GoChainKit nodes (2 shards), receipts and passkey authorization
+        run: DIR="$RUNNER_TEMP/gck-e2e" ../../scripts/gochainkit-e2e.sh
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: gochainkit-e2e-evidence
+          path: |
+            ${{ runner.temp }}/gck-e2e/evidence.jsonl
+            ${{ runner.temp }}/gck-e2e/test.log
+            ${{ runner.temp }}/gck-e2e/gateway.log
+          if-no-files-found: ignore

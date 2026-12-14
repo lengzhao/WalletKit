@@ -6,8 +6,8 @@ WalletKit 中短期首先服务 GoChainKit。其他链与外部钱包只保留�
 
 | # | 里程碑 | 主要交付 | 依赖 | 状态 |
 |---|---|---|---|---|
-| G1 | Passkey 授权修复（PR #1） | 授权以 Store 为准一次性消费（跨 Guard、并发、复制品）、过期拒绝；注册前提由 `Store.AddCredential` 原子校验（并发首次注册只成功一个，新增须有效批准者）；移植 #5 中独立的 Passkey 修复与回归测试 | — | 进行中 |
-| G2 | GoChainKit 账户 v3 集成（独立 PR，叠在 #1 上） | 独立 Go 模块 `chains/gochainkit`：复用 GoChainKit `model/account` 交易编码与签名域 `Domain{ShardChainID, "account/tx", "3"}`、`keystore/signer`；显式分片签名、按执行链报价、节点引擎验签、网关提交与回执核对；片号、费用、nonce 篡改拒绝；Passkey 作为可选授权层 | G1 | 进行中 |
+| G1 | Passkey 授权修复（PR #1） | 授权以 Store 为准一次性消费（跨 Guard、并发、复制品）、过期拒绝；注册前提由 `Store.AddCredential` 原子校验（并发首次注册只成功一个，新增须有效批准者）；移植 #5 中独立的 Passkey 修复与回归测试 | — | 已合并（#1，e50b443） |
+| G2 | GoChainKit 账户 v3 集成（独立 PR，对准 main） | 独立 Go 模块 `chains/gochainkit`：复用 GoChainKit `model/account` 交易编码与签名域 `Domain{ShardChainID, "account/tx", "3"}`、`keystore/signer`；显式分片签名、按执行链报价、节点引擎验签、网关提交与回执核对；片号、费用、nonce 篡改拒绝；Passkey 作为可选授权层；见 [gochainkit.md](gochainkit.md) | G1 | PR 待审 |
 | G3 | 跨片终局验证 | 按交易 ID 绑定规范块的逐跳状态（已包含 / 已到账 / 已终局）、重组撤销 | GoChainKit S6 | 单列跟踪，不阻塞 G1–G2 |
 
 ### 依赖方向
