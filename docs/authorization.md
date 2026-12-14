@@ -11,12 +11,12 @@ WebAuthn 认证器签的是 `authenticatorData || SHA-256(clientDataJSON)`，算
 
 ## 各链关系
 
-| 链 | 最终签名者 | Passkey 绑定的对象 | 说明 |
-|---|---|---|---|
-| EVM | 密钥库 secp256k1 | EIP-1559 签名哈希的原始字节 (`0x02 ‖ rlp(...)`) | 合约钱包 (ERC-4337 + P-256 验证器) 可让 passkey 直接上链，不在 v1 范围 |
-| Solana | 密钥库 Ed25519 | 序列化 message（legacy 或 v0） | secp256r1 预编译程序可用于自定义程序，不在 v1 范围 |
-| Bitcoin | 密钥库 secp256k1 (ECDSA/Schnorr) | 未签名 PSBT 的规范序列化 | 无 P-256 脚本支持 |
-| 外部钱包 (MetaMask/Phantom/UniSat) | 钱包自身 | 不经过 passkey | 钱包弹窗即用户确认；WalletKit 只验签和广播 |
+| 链 | 授权者 | 最终签名者 | 绑定对象 | 说明 |
+|---|---|---|---|---|
+| EVM | 用户 passkey（WebAuthn 断言，UV） | 密钥库 secp256k1，经 `Guard` 包装 | EIP-1559 签名哈希的原始字节 (`0x02 ‖ rlp(...)`)，连同链 ID、账户、展示文案、nonce、过期时间进 challenge | 合约钱包 (ERC-4337 + P-256 验证器) 可让 passkey 直接上链，不在 v1 范围 |
+| Solana | 用户 passkey（WebAuthn 断言，UV） | 密钥库 Ed25519，经 `Guard` 包装 | 序列化 message（legacy 或 v0），其余字段同上 | secp256r1 预编译程序可用于自定义程序，不在 v1 范围 |
+| Bitcoin | 用户 passkey（WebAuthn 断言，UV） | 密钥库 secp256k1 (ECDSA/Schnorr)，经 `Guard` 包装 | 未签名 PSBT 的规范序列化，其余字段同上 | 无 P-256 脚本支持 |
+| 外部钱包 (MetaMask/Phantom/UniSat) | 用户在钱包弹窗中确认（钱包自身的解锁与确认） | 钱包自身（私钥不出钱包） | 钱包展示并签名的交易/消息本身；不经过 passkey。WalletKit 用 Adapter 独立重建签名字节并验签，MetaMask 走 `eth_sendTransaction` 时改为核对回执中的交易字段 | 拒签映射为 `ErrRejected` |
 
 ## 绑定方式
 
