@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"strings"
 	"testing"
 
 	"github.com/go-webauthn/webauthn/protocol"
@@ -83,9 +84,40 @@ func TestDrillOverHTTP(t *testing.T) {
 	authorize(phone, `{"purpose":"add-passkey"}`, "0", 200)
 	register(backup, 200)
 
-	call("/api/revoke", []byte(`{"id":"`+b64(phone.ID)+`"}`), 200, nil)
+	// Revoking needs a passkey approval for that credential.
+	authorize(backup, `{"purpose":"revoke","credential":"`+b64(phone.ID)+`"}`, "0", 200)
 	authorize(phone, tx, "0", 403)  // revoked
 	authorize(backup, tx, "0", 200) // recovery path
+}
+
+// Cross-site and rebinding requests are refused before reaching the handlers.
+func TestSameOrigin(t *testing.T) {
+	const origin = "http://localhost:8080"
+	h, err := newServer("localhost", origin)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, tc := range map[string]struct {
+		host, origin, ctype string
+		want                int
+	}{
+		"text/plain CSRF":  {"localhost:8080", "", "text/plain", http.StatusUnsupportedMediaType},
+		"foreign origin":   {"localhost:8080", "https://evil.test", "application/json", http.StatusForbidden},
+		"rebinding host":   {"evil.test", origin, "application/json", http.StatusMisdirectedRequest},
+		"same origin json": {"localhost:8080", origin, "application/json", http.StatusOK},
+	} {
+		req := httptest.NewRequest(http.MethodPost, "/api/register/begin", strings.NewReader("{}"))
+		req.Host = tc.host
+		req.Header.Set("Content-Type", tc.ctype)
+		if tc.origin != "" {
+			req.Header.Set("Origin", tc.origin)
+		}
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, req)
+		if rec.Code != tc.want {
+			t.Errorf("%s: status %d, want %d", name, rec.Code, tc.want)
+		}
+	}
 }
 
 func b64(b []byte) string { return base64.RawURLEncoding.EncodeToString(b) }

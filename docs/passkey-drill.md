@@ -24,7 +24,7 @@
 | 6 | 错误来源：用 `-origin http://localhost:9999` 重启服务后在 8080 页面重复第 2 步 | 红色 `403 … Error validating origin`（演示完再用正确参数重启并重新注册） |
 | 7 | 点「Register backup passkey」（未批准） | 红色 `403 … requires approval from an existing passkey` |
 | 8 | 点「Approve adding a backup passkey」，用第 1 个 passkey 验证；再点「Register backup passkey」，选另一认证器（安全密钥、另一台设备或“使用其他设备”扫码） | 先 `approved`，后 `registered`；凭据表 2 条 |
-| 9 | 在第 1 条凭据上点「Revoke」，然后「Authorize and sign」，选择被撤销的 passkey | 红色 `403 … not owned by the user` 或浏览器不再提供该凭据 |
+| 9 | 在第 1 条凭据上点「Revoke」，用备用 passkey 完成验证（撤销需要 passkey 批准）；然后「Authorize and sign」，选择被撤销的 passkey | 红色 `403 … not owned by the user` 或浏览器不再提供该凭据 |
 | 10 | 再次「Authorize and sign」，用备用 passkey | 绿色 `signed`，完成恢复 |
 
 ## 记录模板

@@ -9,6 +9,9 @@
 ```sh
 go run ./examples/transfer
 go run ./examples/passkey   # 浏览器打开 http://localhost:8080 进行 Passkey 演练
+go run ./examples/phantom   # 浏览器打开 http://localhost:8081，Phantom 在 devnet 上签名，Go 侧验签并广播
+go run ./examples/unisat    # 浏览器打开 http://localhost:8082，UniSat 在 signet 上签名与广播
+go run ./examples/metamask -addr localhost:8083   # MetaMask 在 Sepolia 上签名与发送（默认端口 8081 与 phantom 冲突）
 go test -race ./...
 go vet ./...
 ```
@@ -33,7 +36,7 @@ proof, err := walletkit.Sign(ctx, adapter, account, tx, signer)
 
 ## 当前边界
 
-开发中，目标是 v1.0.0。尚无真实链适配、持久化密钥库和外部钱包接入，请勿用于真实资产。工作分解与兼容范围见 [docs/](docs/README.md)。
+开发中，目标是 v1.0.0。已有 EVM（[docs/evm.md](docs/evm.md)）、Solana（[docs/solana.md](docs/solana.md)）、Bitcoin（P2WPKH / P2TR PSBT，[docs/bitcoin.md](docs/bitcoin.md)）适配与加密密钥库（[docs/keystore.md](docs/keystore.md)），尚未完成真机验收，请勿用于真实资产。工作分解与兼容范围见 [docs/](docs/README.md)。
 
 ## 许可证
 

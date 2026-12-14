@@ -1,0 +1,114 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>WalletKit UniSat signet demo</title>
+<style>
+  body { font: 15px/1.5 system-ui, sans-serif; max-width: 760px; margin: 2rem auto; padding: 0 1rem; color: #1f2328; }
+  h1 { font-size: 1.4rem; } h2 { font-size: 1.05rem; margin-top: 1.6rem; }
+  button { font: inherit; padding: .4rem .8rem; margin: .2rem .3rem .2rem 0; cursor: pointer; }
+  input { font: inherit; padding: .3rem; width: 26rem; max-width: 100%; }
+  input[type=number] { width: 8rem; }
+  pre { background: #f6f8fa; padding: .8rem; overflow-x: auto; font-size: 13px; }
+  .ok { color: #1a7f37; } .err { color: #cf222e; }
+</style>
+</head>
+<body>
+<h1>WalletKit UniSat signet demo</h1>
+<p>Needs the UniSat extension with a P2WPKH (Native SegWit) or P2TR (Taproot) account. Coins: a signet faucet. Every step is logged below; copy the log into the acceptance record.</p>
+
+<h2>1. Connect</h2>
+<button id="connect">Connect UniSat and switch to signet</button>
+<div>Account <code id="acct">—</code></div>
+
+<h2>2. Send</h2>
+<label>to <input id="to" placeholder="tb1… (empty = send to self)"></label><br>
+<label>amount (sat) <input id="amount" type="number" value="1000" min="546"></label><br>
+<button id="send">Build → sign in UniSat → verify in Go → push</button>
+
+<h2>Log</h2>
+<pre id="log"></pre>
+
+<script>
+const $ = (id) => document.getElementById(id);
+let account = null;
+function log(msg, cls) {
+  const line = document.createElement("div");
+  line.textContent = `[${new Date().toISOString()}] ${msg}`;
+  if (cls) line.className = cls;
+  $("log").prepend(line);
+}
+async function api(path, body) {
+  const res = await fetch(path, { method: body === undefined ? "GET" : "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+  const data = await res.json();
+  if (!res.ok) throw new Error(`${res.status} ${data.kind}: ${data.error}`);
+  return data;
+}
+function wallet() {
+  if (!window.unisat) throw new Error("UniSat extension not found");
+  return window.unisat;
+}
+
+$("connect").onclick = async () => {
+  try {
+    const u = wallet();
+    const chain = await u.switchChain("BITCOIN_SIGNET");
+    log(`switchChain → ${JSON.stringify(chain)}`);
+    const [address] = await u.requestAccounts();
+    const publicKey = await u.getPublicKey();
+    account = { address, publicKey };
+    $("acct").textContent = `${address} (pubkey ${publicKey})`;
+    log(`connected ${address}`, "ok");
+  } catch (e) {
+    log(`connect failed: ${e.code ?? ""} ${e.message}`, "err");
+  }
+};
+
+$("send").onclick = async () => {
+  if (!account) return log("connect first", "err");
+  let built;
+  try {
+    built = await api("/api/build", { ...account, to: $("to").value.trim() || account.address, amount: Number($("amount").value) });
+    log(`built PSBT ${built.id}: ${built.summary}`);
+  } catch (e) {
+    return log(`build failed: ${e.message}`, "err");
+  }
+  let signed;
+  try {
+    signed = await wallet().signPsbt(built.psbt);
+    log("UniSat signed the PSBT");
+  } catch (e) {
+    // Let Go classify the wallet error (4001 → ErrRejected).
+    try { await api("/api/verify", { id: built.id, error: { code: e.code ?? 0, message: String(e.message ?? e) } }); }
+    catch (err) { log(`signPsbt: ${err.message}`, "err"); }
+    return;
+  }
+  let txid;
+  try {
+    ({ txid } = await api("/api/verify", { id: built.id, signedPsbt: signed }));
+    log(`Go verified every input signature; txid ${txid}`, "ok");
+  } catch (e) {
+    return log(`verification failed, not broadcasting: ${e.message}`, "err");
+  }
+  try {
+    const pushed = await wallet().pushPsbt(signed);
+    const r = await api("/api/pushed", { id: built.id, txid: pushed });
+    log(`pushPsbt → ${pushed} (${r.explorer})`, "ok");
+  } catch (e) {
+    return log(`push failed: ${e.code ?? ""} ${e.message}`, "err");
+  }
+  for (;;) {
+    await new Promise(r => setTimeout(r, 20000));
+    try {
+      const s = await api(`/api/status?txid=${txid}`);
+      if (s.confirmed) return log(`confirmed in block ${s.blockHeight}`, "ok");
+      log(s.seen ? "in mempool, waiting for a block (signet ~10 min)" : "not seen by mempool.space yet");
+    } catch (e) {
+      log(`status: ${e.message}`, "err");
+    }
+  }
+};
+</script>
+</body>
+</html>
