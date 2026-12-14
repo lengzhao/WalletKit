@@ -7,6 +7,7 @@
 | [compatibility.md](compatibility.md) | 钱包 / 链 / 测试网 / 平台兼容矩阵与核实证据 | 范围已确认（方案 A）；限制项均附来源或实测记录（2026-12-14）；“已验证”状态待真机验收 |
 | [evm.md](evm.md) | EVM 签名字节、广播回执、MetaMask 接入、测试清单与真机演练步骤 | 代码完成，待真机 |
 | [solana.md](solana.md) | `chains/solana` 用法、devnet 集成测试、Phantom 示例与验收步骤 | v1 |
+| [bitcoin.md](bitcoin.md) | `chains/bitcoin` 范围、签名字节、UniSat 接入、测试与真机演练脚本 | v1 |
 | [passkey-drill.md](passkey-drill.md) | Passkey 真机演练脚本与记录模板 | 可执行 |
 | [roadmap.md](roadmap.md) | v1.0.0 工作分解、依赖与验收映射 | v1 |
 

@@ -18,3 +18,4 @@ jobs:
       - run: go test -race -v -run TestDrillOverHTTP ./examples/passkey
       - run: go test -race -v -run TestPhantomFlow ./examples/phantom
       - run: go test -run '^$' -fuzz FuzzParseTransaction -fuzztime 20s ./chains/solana
+      - run: go test -run '^$' -fuzz FuzzParsePayload -fuzztime 15s ./chains/bitcoin
