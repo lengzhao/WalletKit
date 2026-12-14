@@ -3,7 +3,20 @@ package walletkit
 
 import (
 	"context"
+	"errors"
 	"fmt"
+)
+
+// Errors shared by adapters, signers and authorizers. Wrap them with %w so
+// callers can classify failures with errors.Is.
+var (
+	// ErrRejected means the user or an external wallet declined to sign.
+	ErrRejected = errors.New("walletkit: request rejected")
+	// ErrUnauthorized means a required authorization is missing, expired,
+	// already used or bound to different signing bytes.
+	ErrUnauthorized = errors.New("walletkit: not authorized")
+	// ErrInvalidProof means a returned signature or assertion failed verification.
+	ErrInvalidProof = errors.New("walletkit: invalid proof")
 )
 
 // Account binds a chain address to a trusted verification key.
@@ -52,7 +65,7 @@ func Sign[T, K, P any](ctx context.Context, adapter Adapter[T, K, P], account Ac
 		return zero, err
 	}
 	if err := adapter.Verify(account, tx, proof); err != nil {
-		return zero, fmt.Errorf("verify proof: %w", err)
+		return zero, fmt.Errorf("%w: %w", ErrInvalidProof, err)
 	}
 	return proof, nil
 }

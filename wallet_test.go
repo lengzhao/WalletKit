@@ -54,3 +54,10 @@ func TestSign(t *testing.T) {
 		t.Fatal(p, err)
 	}
 }
+
+func TestSignClassifiesInvalidProof(t *testing.T) {
+	f := new(fake)
+	if _, err := Sign(context.Background(), f, Account[string]{Key: "other"}, "ok", f); !errors.Is(err, ErrInvalidProof) {
+		t.Fatal(err)
+	}
+}
