@@ -10,7 +10,9 @@
 #   - a passkey-approved transfer (virtual authenticator), refused for another
 #     shard and for a second use;
 #   - a cross-shard transfer whose source receipt carries the outbound
-#     envelope (destination arrival is GoChainKit S6, not asserted here).
+#     envelope, then its S6 transfer query by origin and ID: a pre-S6
+#     gateway must answer ErrNoTransferQuery; with WALLETKIT_GCK_S6=1 the
+#     endpoint is required and the transfer must reach credited + final.
 # Evidence: $DIR/evidence.jsonl and $DIR/test.log.
 #
 # Environment: DIR (default: mktemp), GOCHAINKIT_SRC, VALIDATORS (1),

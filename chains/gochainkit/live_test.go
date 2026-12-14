@@ -32,6 +32,8 @@ import (
 //	WALLETKIT_GCK_KEYSTORE  encrypted keystore directory holding a funded key
 //	WALLETKIT_GCK_KEY       key ID (default account-000)
 //	GOCHAINKIT_KEYSTORE_PASSWORD  keystore passphrase
+//	WALLETKIT_GCK_S6        1: require the S6 transfer query and wait for a
+//	                        final credit of the cross-shard transfer
 func TestLiveNetwork(t *testing.T) {
 	base := os.Getenv("WALLETKIT_GCK_GATEWAY")
 	if base == "" {
@@ -196,10 +198,61 @@ func TestLiveNetwork(t *testing.T) {
 	}
 	record(t, "passkey approval single use", nil)
 
-	// 3. Cross-shard transfer 0 -> 1: charged and receipted on shard 0. The
-	// destination credit is not asserted: arrival bound to the transaction
-	// needs GoChainKit S6 (tracked separately).
-	send("cross-shard 0->1 (source receipt only)", gochainkit.Tx{Kind: account.KindXTransfer, Shard: account.ShardID(0), DstShard: account.ShardID(1), To: to, Amount: 30}, signer)
+	// 3. Cross-shard transfer 0 -> 1: charged and receipted on shard 0.
+	x := send("cross-shard 0->1", gochainkit.Tx{Kind: account.KindXTransfer, Shard: account.ShardID(0), DstShard: account.ShardID(1), To: to, Amount: 30}, signer)
+
+	// 4. The transfer by origin and ID (GoChainKit S6 /v1/transfers). A
+	// gateway without the endpoint must say so (ErrNoTransferQuery), never
+	// a status; WALLETKIT_GCK_S6=1 requires the endpoint.
+	v, err := gw.TransferOf(ctx, p, x)
+	if errors.Is(err, gochainkit.ErrNoTransferQuery) && os.Getenv("WALLETKIT_GCK_S6") != "1" {
+		record(t, "transfer query unsupported (pre-S6 gateway)", map[string]any{"error": err.Error()})
+		return
+	}
+	if err != nil {
+		t.Fatalf("transfer query: %v", err)
+	}
+	// Single queries, polled here only to collect evidence; following a
+	// transfer (stages, revocation) is GoChainKit's tracker.
+	seen := ""
+	for {
+		key := fmt.Sprint(v.Status, v.Final, hopBlocks(v))
+		if key != seen {
+			seen = key
+			record(t, "transfer view", v)
+		}
+		if v.Status == gochainkit.TransferCredited && v.Final {
+			break
+		}
+		select {
+		case <-ctx.Done():
+			t.Fatalf("transfer %d/%s not final: last %s final=%v", x.Shard, x.ID, v.Status, v.Final)
+		case <-time.After(time.Second):
+		}
+		if v, err = gw.TransferOf(ctx, p, x); err != nil {
+			t.Fatalf("transfer query: %v", err)
+		}
+	}
+	if last := v.Hops[len(v.Hops)-1]; last.Shard != 1 || last.Role != "credited" {
+		t.Fatalf("last hop %+v", last)
+	}
+	// The same ID under another origin is another message: unknown.
+	w, err := gw.Transfer(ctx, 1, x.ID)
+	if err != nil || w.Status != gochainkit.TransferUnknown {
+		t.Fatalf("ID under origin 1: %+v %v", w, err)
+	}
+	record(t, "same ID under another origin is unknown", w)
+}
+
+// hopBlocks lists the processing blocks of the verified hops.
+func hopBlocks(v gochainkit.TransferStatus) []string {
+	var out []string
+	for _, h := range v.Hops {
+		if h.Verified {
+			out = append(out, h.Block)
+		}
+	}
+	return out
 }
 
 func tamper(t *testing.T, s gochainkit.Signed, field string, v any) gochainkit.Signed {

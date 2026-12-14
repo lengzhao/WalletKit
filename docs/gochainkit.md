@@ -57,7 +57,7 @@ receipt, err := gw.Wait(ctx, signed)            // 等确认，并用 CheckRecei
 `CheckReceipt` / `Gateway.Wait` 要求回执与交易 ID 和执行片一致，并且有区块：
 
 - 链内转账：`TransferReceipt`；
-- 跨片转账：回执携带首跳信封，核对 `Origin` = 执行片、`OriginTx` = 交易 ID、`Dst` = 目的片，以及付款方、收款方和金额。它只证明源链扣款并发出了消息，**不证明目的链到账**。
+- 跨片转账：回执携带首跳信封，核对 `Origin` = 执行片、`OriginTx` = 交易 ID、`Dst` = 目的片，以及付款方、收款方和金额。它只证明源链扣款并发出了消息，**不证明目的链到账**；到账与终局见下文的跨片查询。
 - 合约：`account.Receipt`。
 
 ## 测试
@@ -92,6 +92,51 @@ scripts/gochainkit-e2e.sh                       # 真实节点：克隆 go.mod �
 
 CI 的 `gochainkit` 任务进入嵌套模块运行 `go vet` 和 `go test -race`，再跑同一个 e2e 脚本，并把证据作为 artifact 上传。
 
-## 单列跟踪：跨片终局（依赖 GoChainKit S6）
+## 跨片到账与终局查询（G3，依赖 GoChainKit S6）
 
-目的链到账、按交易 ID 绑定规范块的逐跳状态（已包含 / 已到账 / 已终局）、重组撤销，都依赖 S6 的查询接口。本模块目前只核对源链回执和首跳信封，不判定到账。S6 合并后补充 `Gateway` 的逐跳查询和演练，不阻塞本阶段。
+`Gateway.Transfer(ctx, origin, tx)` 单次读取网关的 `GET /v1/transfers/{origin}/{tx}`（GoChainKit S6，#59）。`Gateway.TransferOf(ctx, p, signed)` 从签名字节解出源片，并在该链上用 `account.Wrap` 重算交易 ID，确认与 `signed.ID` 一致后再查询；查到的不是 unknown 时，还核对目的片和金额。
+
+返回的是网关的原始视图 `TransferStatus`。每一跳 `TransferHop` 给出计划槽 `slot`，以及处理块 `block` / `height` / `actualSlot` / `final`，另外附上作答快照 `at`。处理块和快照分开展示：链头前进只改变 `at`；重组则会替换 `block`。
+
+| 网关 `status` | 含义 | 本模块的核对（不满足即报错，不返回状态） |
+|---|---|---|
+| `unknown` | 源片规范链上没有发出记录（尚未包含、已回滚，或交易 ID 与源片不配） | 首跳无记录、无读取错误 |
+| `in_flight` | 已核验的前缀；首跳已核验即"源片已包含" | 至少一跳已核验，未全部核验，无冲突、无读取错误 |
+| `incomplete` | 某跳读不到或记录冲突（常见于重组期间或片不可达） | 至少一跳有 `conflict` 或 `error` |
+| `credited` | 每跳都已核验，目的片已到账 | 全部核验，路线从源片到目的片，至少两跳 |
+| `credited` + `final: true` | 已到账，且每跳的处理块都已终局 | 每一跳 `final` 都为真；未全部终局时报 `final` 的响应会被拒绝 |
+
+此外，以下响应也会被拒绝：源片或交易 ID 与请求不符；路线不从源片开始；已核验的跳没有处理块，或带有冲突；在一跳无记录之后又出现已核验的跳；有记录但既未核验也无冲突；状态值无法识别（例如把节点自身的记录当成网关视图）。
+
+其他行为：
+
+- **不支持的接口**：网关是 S6 之前的版本时，路由会返回纯文本 404，此时报 `ErrNoTransferQuery`，不给任何状态。S6 网关自身的 JSON 错误（400、404、502 等）以 `*APIError` 返回。
+- **超时**：查询遵从调用方的 `ctx` 截止时间，以及 HTTP 客户端的超时（默认 30 s）。
+- **重组与重放**：每次查询都反映各片当前的规范状态。源块被替换后，旧的到账不会再出现（变为 `unknown`）；在新分支上重放后，以新的处理块重新报告。
+
+### 对接边界
+
+- 本模块只做**单次**查询和核对，不判定阶段，也不做撤销或重新到账的判定，更不负责等待。持续跟踪（included / arrived / final 阶段、`revoked` / `recredited`、等待预算）由 GoChainKit 钱包的跟踪器（分片 07，#60）负责。上游把跟踪器抽成可导入的包之后，本模块直接复用，不另写一份。
+- 只通过 HTTP 读取，不新增 Go 依赖。go.mod 仍固定 GoChainKit 3e05f53；接口要求是**包含 S6 第二阶段（#59）的 GoChainKit main**。
+
+### 测试
+
+| 测试 | 覆盖 |
+|---|---|
+| `TestTransferStatuses` | unknown、仅源片包含、多跳在途、读不到、冲突、读取错误之后的跳仍可核验、多跳到账未终局、多跳终局、邻片终局；逐跳证据原样返回 |
+| `TestTransferRejectsMismatch` | 16 种与请求或自身逐跳证据不符的响应，以及节点记录冒充网关视图；交易 ID 大小写 |
+| `TestTransferEndpointErrors` | 纯文本 404 报 `ErrNoTransferQuery`；JSON 404、502、400 报 `APIError`；非法 ID 不发请求；`ctx` 截止时间生效 |
+| `TestTransferFollowsReorg` | 在途 → 到账(A1,B1,C1) → 源块被替换后为 unknown → 仅目的片回滚后在途 → 到账(A2,B2,C2) → 终局；旧到账带冲突跳时被拒绝 |
+| `TestTransferOf` | 按签名字节重算的交易 ID 和源片查询；金额或目的片不符时拒绝；ID 不属于签名字节、改过片号标签、链内转账、乱码、其他平台，都在发请求前拒绝 |
+| `TestLiveNetwork` 第 4 步 | 跨片转账后用 `TransferOf` 查询。在 S6 之前的网关上记录 `ErrNoTransferQuery`；设置 `WALLETKIT_GCK_S6=1` 时要求接口存在，等到 `credited` 且 `final`，并核对同一 ID 换到其他源片时为 `unknown` |
+
+### 实测（2026-12-15，本机）
+
+- **固定版本 3e05f53**：`scripts/gochainkit-e2e.sh` 通过，共 20 条证据，最后一条为 `transfer query unsupported (pre-S6 gateway)`。
+- **S6 草稿 #59 ab135d7（接口预检，不算验收）**：`GOCHAINKIT_SRC=<ab135d7 的克隆> WALLETKIT_GCK_S6=1`。该草稿的基线上 `init` 还没有 `--fee` 参数，所以用去掉费率参数的脚本副本运行，费表为 0。2 片 × 1 节点，邻片 0→1 金额 30，共 23 条证据：
+  - `in_flight`：首跳块 c55cd0d2…，未终局；
+  - `credited`：目的片块 8fc74535…，未终局；
+  - `credited`，`final: true`：两跳都已终局；
+  - 同一 ID 换到源片 1 查询：`unknown`。
+
+S6 正式合入 main 后，还要完成以下核验：把 go.mod 升级到该版本，用真实节点跑多跳、重组撤销与重放（含 CI 和逐跳证据）。之后本模块才能宣称跨片终局已通过验收。模拟测试不能代替实网验收。
