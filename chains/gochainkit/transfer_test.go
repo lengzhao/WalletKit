@@ -168,45 +168,99 @@ func TestTransferStatuses(t *testing.T) {
 }
 
 // TestTransferRejectsMismatch: an answer about another message, or whose
-// summary claims more than its hops show, is an error, never a status.
+// summary claims more than its hops show, is an error, never a status. Each
+// case must fail for its own reason (want), so a check cannot hide behind
+// another one.
 func TestTransferRejectsMismatch(t *testing.T) {
 	m, gw := newMock(t)
 	ctx := context.Background()
-	shards := []uint32{0, 1, 2}
+	shards := []uint32{0, 1, 3} // shardcap.Path(0, 3)
 	good := func() gochainkit.TransferStatus {
 		return route(txA, 50, shards, []string{"A", "B", "C"}, []bool{true, true, true})
 	}
-	cases := map[string]func(*gochainkit.TransferStatus){
-		"other origin":                 func(v *gochainkit.TransferStatus) { v.Origin = 1 },
-		"other tx":                     func(v *gochainkit.TransferStatus) { v.Tx = strings.Repeat("bb", 32) },
-		"route not from origin":        func(v *gochainkit.TransferStatus) { v.Hops[0].Shard = 1 },
-		"no hops":                      func(v *gochainkit.TransferStatus) { v.Hops = nil },
-		"credited, hop unverified":     func(v *gochainkit.TransferStatus) { v.Hops[1].Verified, v.Hops[1].Found = false, false },
-		"credited, not at destination": func(v *gochainkit.TransferStatus) { v.Dst = 3 },
-		"final, hop not final":         func(v *gochainkit.TransferStatus) { v.Hops[2].Final = false },
-		"final while in flight": func(v *gochainkit.TransferStatus) {
-			v.Status, v.Hops[2] = gochainkit.TransferInFlight, hop(2, 160, "", "", false)
-		},
-		"verified without block": func(v *gochainkit.TransferStatus) { v.Hops[1].Block = "" },
-		"verified with conflict": func(v *gochainkit.TransferStatus) { v.Hops[1].Conflict = "other branch" },
-		"verified after missing hop": func(v *gochainkit.TransferStatus) {
+	type change = func(*gochainkit.TransferStatus)
+	cases := map[string]struct {
+		mod  change
+		want string
+	}{
+		"other origin":          {func(v *gochainkit.TransferStatus) { v.Origin = 1 }, "gateway answered for 1/"},
+		"other tx":              {func(v *gochainkit.TransferStatus) { v.Tx = strings.Repeat("bb", 32) }, "gateway answered for 0/bb"},
+		"route not from origin": {func(v *gochainkit.TransferStatus) { v.Hops[0].Shard = 1 }, "route does not start at the origin"},
+		"no hops":               {func(v *gochainkit.TransferStatus) { v.Hops = nil }, "route does not start at the origin"},
+
+		// Roles: a credit needs the destination's own credit record.
+		"destination only forwarded": {func(v *gochainkit.TransferStatus) { v.Hops[2].Role = "forwarded" }, `hop 2 (shard 3) verified as "forwarded", the protocol requires "credited"`},
+		"destination role missing":   {func(v *gochainkit.TransferStatus) { v.Hops[2].Role = "" }, `hop 2 (shard 3) verified as "", the protocol requires "credited"`},
+		"destination recorded sent":  {func(v *gochainkit.TransferStatus) { v.Hops[2].Role = "sent" }, `requires "credited"`},
+		"relay recorded credited":    {func(v *gochainkit.TransferStatus) { v.Hops[1].Role = "credited" }, `hop 1 (shard 1) verified as "credited", the protocol requires "forwarded"`},
+		"relay role missing":         {func(v *gochainkit.TransferStatus) { v.Hops[1].Role = "" }, `requires "forwarded"`},
+		"origin recorded forwarded":  {func(v *gochainkit.TransferStatus) { v.Hops[0].Role = "forwarded" }, `hop 0 (shard 0) verified as "forwarded", the protocol requires "sent"`},
+		"origin role missing":        {func(v *gochainkit.TransferStatus) { v.Hops[0].Role = "" }, `requires "sent"`},
+		"in flight, relay as credit": {func(v *gochainkit.TransferStatus) {
+			v.Status, v.Final, v.Hops[2] = gochainkit.TransferInFlight, false, hop(3, 160, "", "", false)
+			v.Hops[1].Role = "credited"
+		}, `requires "forwarded"`},
+
+		// Slots: processed at the scheduled slot, on one schedule.
+		"destination off schedule": {func(v *gochainkit.TransferStatus) { v.Hops[2].ActualSlot = 161 }, "hop 2 (shard 3) processed at slot 161, scheduled 160"},
+		"origin off schedule":      {func(v *gochainkit.TransferStatus) { v.Hops[0].ActualSlot = 99 }, "hop 0 (shard 0) processed at slot 99, scheduled 100"},
+		"schedule not uniform": {func(v *gochainkit.TransferStatus) {
+			v.Hops[2].Slot, v.Hops[2].ActualSlot = 170, 170
+		}, "hop 2 scheduled at slot 170, the route schedule gives 100 + 2×30"},
+		"schedule not after send": {func(v *gochainkit.TransferStatus) {
+			v.Hops[1].Slot, v.Hops[1].ActualSlot = 100, 100
+		}, "hop 1 scheduled at slot 100, not after the send at 100"},
+
+		// Route: exactly the tree path to the destination.
+		"hop skipped": {func(v *gochainkit.TransferStatus) {
+			v.Hops = []gochainkit.TransferHop{v.Hops[0], v.Hops[2]}
+		}, "2 hops, the route 0→3 has 3"},
+		"other relay":                  {func(v *gochainkit.TransferStatus) { v.Hops[1].Shard = 2 }, "hop 1 is shard 2, the route 0→3 passes 1"},
+		"credited, not at destination": {func(v *gochainkit.TransferStatus) { v.Dst = 4 }, "hop 2 is shard 3, the route 0→4 passes 4"},
+		"destination is origin":        {func(v *gochainkit.TransferStatus) { v.Dst = 0 }, "destination is the origin shard 0"},
+		"route without verified send": {func(v *gochainkit.TransferStatus) {
+			v.Status, v.Final, v.Hops = gochainkit.TransferUnknown, false, []gochainkit.TransferHop{hop(0, 100, "", "", false), hop(1, 130, "", "", false)}
+		}, "2 hops while the origin's send is not verified"},
+
+		// Evidence behind the summary.
+		"credited, hop unverified": {func(v *gochainkit.TransferStatus) { v.Hops[1].Verified, v.Hops[1].Found = false, false }, "has no record but reports a role, block or finality"},
+		"final, hop not final":     {func(v *gochainkit.TransferStatus) { v.Hops[2].Final = false }, "final while a hop's block is not final"},
+		"final while in flight": {func(v *gochainkit.TransferStatus) {
+			v.Status, v.Hops[2] = gochainkit.TransferInFlight, hop(3, 160, "", "", false)
+		}, "final while in_flight"},
+		"verified without block": {func(v *gochainkit.TransferStatus) { v.Hops[1].Block = "" }, "verified without a recorded block"},
+		"verified with conflict": {func(v *gochainkit.TransferStatus) { v.Hops[1].Conflict = "other branch" }, "verified with a conflict or error"},
+		"verified after missing hop": {func(v *gochainkit.TransferStatus) {
 			v.Final, v.Status, v.Hops[1] = false, gochainkit.TransferInFlight, hop(1, 130, "", "", false)
-		},
-		"unexplained record":         func(v *gochainkit.TransferStatus) { v.Hops[1].Verified = false },
-		"in_flight, all verified":    func(v *gochainkit.TransferStatus) { v.Status, v.Final = gochainkit.TransferInFlight, false },
-		"incomplete, nothing broken": func(v *gochainkit.TransferStatus) { v.Status, v.Final = gochainkit.TransferIncomplete, false },
-		"unknown, origin has record": func(v *gochainkit.TransferStatus) { v.Status, v.Final = gochainkit.TransferUnknown, false },
-		"unrecognized status":        func(v *gochainkit.TransferStatus) { v.Status, v.Final = "confirmed", false },
+		}, "verified after a hop without a record"},
+		"missing hop with block": {func(v *gochainkit.TransferStatus) {
+			v.Final, v.Status, v.Hops[2] = false, gochainkit.TransferInFlight, hop(3, 160, "", "", false)
+			v.Hops[2].Block = "C"
+		}, "hop 2 (shard 3) has no record but reports a role, block or finality"},
+		"unexplained record":         {func(v *gochainkit.TransferStatus) { v.Hops[1].Verified = false }, "unverified record without a conflict"},
+		"in_flight, all verified":    {func(v *gochainkit.TransferStatus) { v.Status, v.Final = gochainkit.TransferInFlight, false }, "in_flight does not match its hops"},
+		"incomplete, nothing broken": {func(v *gochainkit.TransferStatus) { v.Status, v.Final = gochainkit.TransferIncomplete, false }, "incomplete without a conflicting or unreadable hop"},
+		"unknown, origin has record": {func(v *gochainkit.TransferStatus) { v.Status, v.Final = gochainkit.TransferUnknown, false }, "unknown while the origin answered"},
+		"unrecognized status":        {func(v *gochainkit.TransferStatus) { v.Status, v.Final = "confirmed", false }, `unrecognized status "confirmed"`},
 	}
-	for name, mod := range cases {
+	for name, c := range cases {
 		v := good()
-		mod(&v)
+		c.mod(&v)
 		m.set(0, txA, v)
 		got, err := gw.Transfer(ctx, 0, txA)
-		t.Logf("%s: %v", name, err)
 		if err == nil {
 			t.Fatalf("%s: accepted %+v", name, got)
 		}
+		if !strings.Contains(err.Error(), c.want) {
+			t.Fatalf("%s: %v, want %q", name, err, c.want)
+		}
+	}
+	// A neighbor credit whose destination only forwarded is not a credit.
+	n := route(txA, 50, []uint32{0, 1}, []string{"A", "B"}, []bool{true, true})
+	n.Hops[1].Role = "forwarded"
+	m.set(0, txA, n)
+	if _, err := gw.Transfer(ctx, 0, txA); err == nil || !strings.Contains(err.Error(), `requires "credited"`) {
+		t.Fatalf("neighbor destination forwarded: %v", err)
 	}
 	// A node's own record (not the gateway's view) has no status.
 	m.set(0, txA, map[string]any{"origin": 0, "tx": txA, "found": true, "role": "sent", "block": "A"})
@@ -355,11 +409,11 @@ func TestTransferOf(t *testing.T) {
 	}
 	for name, v := range map[string]gochainkit.TransferStatus{
 		"other amount": route(signed.ID, 49, []uint32{1, 0}, []string{"A", "B"}, []bool{true, true}),
-		"other dst":    route(signed.ID, 50, []uint32{1, 2}, []string{"A", "B"}, []bool{true, true}),
+		"other dst":    route(signed.ID, 50, []uint32{1, 0, 2}, []string{"A", "B", "C"}, []bool{true, true, true}),
 	} {
 		m.set(1, signed.ID, v)
-		if _, err := gw.TransferOf(ctx, n.p, signed); err == nil {
-			t.Fatalf("%s accepted", name)
+		if _, err := gw.TransferOf(ctx, n.p, signed); err == nil || !strings.Contains(err.Error(), "signed 50 to shard 0") {
+			t.Fatalf("%s: %v", name, err)
 		}
 	}
 

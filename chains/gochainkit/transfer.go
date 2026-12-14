@@ -16,10 +16,12 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"math/bits"
 	"net/http"
 	"strconv"
 	"strings"
 
+	shardcap "github.com/lengzhao/GoChainKit/cap/shard"
 	"github.com/lengzhao/GoChainKit/model/account"
 )
 
@@ -112,9 +114,20 @@ func (g *Gateway) Transfer(ctx context.Context, origin uint32, tx string) (Trans
 //   - credited: every hop verified, from the origin to the destination;
 //   - final: credited and every hop's block final.
 //
-// A verified hop must name the block that processed it and follow no hop
-// without a record. Hops start at the origin; a credited route ends at the
-// destination.
+// The route and every verified hop are checked against the protocol of
+// GoChainKit S6 (#59), so a credit or finality is never reported without
+// the destination's own credit record:
+//
+//   - while the origin's send is not verified, the view has the origin hop
+//     only (the route is not known);
+//   - once it is, the hops are exactly the tree path shardcap.Path(origin,
+//     dst) to a destination other than the origin, scheduled at
+//     slot_0 + i×K for one K > 0;
+//   - a verified hop has a record (Found), the block that processed it, the
+//     role of its position (sent at the origin, forwarded in between,
+//     credited at the destination) and was processed at its scheduled slot;
+//     it follows no hop without a record;
+//   - a hop without a record carries no role, block or finality.
 func CheckTransfer(origin uint32, tx string, v TransferStatus) error {
 	bad := func(format string, a ...any) error {
 		return fmt.Errorf("gochainkit: transfer %d/%s: "+format, append([]any{origin, tx}, a...)...)
@@ -125,8 +138,22 @@ func CheckTransfer(origin uint32, tx string, v TransferStatus) error {
 	if len(v.Hops) == 0 || v.Hops[0].Shard != origin {
 		return bad("route does not start at the origin")
 	}
+	if err := checkRoute(v); err != nil {
+		return bad("%v", err)
+	}
 	broken, missing, verified, final := false, false, 0, true
 	for i, h := range v.Hops {
+		if !h.Found && (h.Role != "" || h.Block != "" || h.Final || h.Verified) {
+			return bad("hop %d (shard %d) has no record but reports a role, block or finality", i, h.Shard)
+		}
+		if h.Verified {
+			if want := hopRole(i, len(v.Hops)); h.Role != want {
+				return bad("hop %d (shard %d) verified as %q, the protocol requires %q", i, h.Shard, h.Role, want)
+			}
+			if h.ActualSlot != h.Slot {
+				return bad("hop %d (shard %d) processed at slot %d, scheduled %d", i, h.Shard, h.ActualSlot, h.Slot)
+			}
+		}
 		switch {
 		case h.Conflict != "" || h.Error != "":
 			broken = true
@@ -155,7 +182,7 @@ func CheckTransfer(origin uint32, tx string, v TransferStatus) error {
 	}
 	switch v.Status {
 	case TransferUnknown:
-		if v.Hops[0].Found || v.Hops[0].Error != "" {
+		if v.Hops[0].Found || v.Hops[0].Error != "" || len(v.Hops) != 1 {
 			return bad("unknown while the origin answered a record or an error")
 		}
 	case TransferInFlight:
@@ -167,7 +194,7 @@ func CheckTransfer(origin uint32, tx string, v TransferStatus) error {
 			return bad("incomplete without a conflicting or unreadable hop")
 		}
 	case TransferCredited:
-		if broken || verified != len(v.Hops) || len(v.Hops) < 2 || v.Hops[len(v.Hops)-1].Shard != v.Dst {
+		if broken || verified != len(v.Hops) || len(v.Hops) < 2 {
 			return bad("credited without every hop verified up to the destination")
 		}
 		if v.Final && !final {
@@ -175,6 +202,58 @@ func CheckTransfer(origin uint32, tx string, v TransferStatus) error {
 		}
 	default:
 		return bad("unrecognized status %q", v.Status)
+	}
+	return nil
+}
+
+// hopRole is the role hop i of an n-hop route records (GoChainKit S6).
+func hopRole(i, n int) string {
+	switch {
+	case i == 0:
+		return "sent"
+	case i == n-1:
+		return "credited"
+	}
+	return "forwarded"
+}
+
+// checkRoute checks the hops against the route of the message: the origin
+// hop alone until the send is verified, then the tree path to v.Dst on the
+// schedule slot_0 + i×K.
+func checkRoute(v TransferStatus) error {
+	if !v.Hops[0].Verified {
+		if len(v.Hops) != 1 {
+			return fmt.Errorf("%d hops while the origin's send is not verified", len(v.Hops))
+		}
+		return nil
+	}
+	if v.Dst == v.Origin {
+		return fmt.Errorf("destination is the origin shard %d", v.Dst)
+	}
+	path := shardcap.Path(v.Origin, v.Dst)
+	if len(path) != len(v.Hops) {
+		return fmt.Errorf("%d hops, the route %d→%d has %d", len(v.Hops), v.Origin, v.Dst, len(path))
+	}
+	start := v.Hops[0].Slot
+	var k uint64
+	for i, h := range v.Hops {
+		if h.Shard != path[i] {
+			return fmt.Errorf("hop %d is shard %d, the route %d→%d passes %d", i, h.Shard, v.Origin, v.Dst, path[i])
+		}
+		if i == 0 {
+			continue
+		}
+		if i == 1 {
+			if h.Slot <= start {
+				return fmt.Errorf("hop 1 scheduled at slot %d, not after the send at %d", h.Slot, start)
+			}
+			k = h.Slot - start
+		}
+		hi, d := bits.Mul64(uint64(i), k)
+		at, carry := bits.Add64(start, d, 0)
+		if hi != 0 || carry != 0 || h.Slot != at {
+			return fmt.Errorf("hop %d scheduled at slot %d, the route schedule gives %d + %d×%d", i, h.Slot, start, i, k)
+		}
 	}
 	return nil
 }
