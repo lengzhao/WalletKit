@@ -14,7 +14,7 @@
   │
   ├── Signer[P]        谁持有密钥谁实现
   │     signer/ed25519mem   内存临时密钥（测试/示例）
-  │     signer/keystore     加密密钥库（计划）
+  │     signer/keystore     加密密钥库：Argon2id + XChaCha20-Poly1305（见 keystore.md）
   │     外部钱包            MetaMask / Phantom / UniSat 在浏览器签名，Go 侧只验签（MetaMask、Phantom 已实现，其余计划）
   │
   └── passkey          WebAuthn 交易授权：Service + Guard(Signer)

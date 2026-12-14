@@ -23,7 +23,7 @@
 | `Prepare` | 用 pending nonce、建议小费、`maxFeePerGas = 2·baseFee + tip`、估算 gas 构造交易 |
 | `Broadcast` | 核对 RPC 链 ID → 验签 → 组装 → `eth_sendRawTransaction` |
 | `WaitReceipt` | 轮询回执；执行失败返回回执和 `ErrReverted` |
-| `VerifySent` | 外部钱包自己签名并广播后，核对链上交易的发送者、链、收款人、金额、calldata、access list（nonce 与费用由钱包决定，不比较） |
+| `VerifySent` | 外部钱包自己签名并广播后，核对链上交易的哈希、发送者、链、收款人、金额、calldata、access list，且 nonce ≥ 请求创建时的 pending nonce（费用由钱包决定，不比较）。函数无状态：同一笔付款可满足两个相同请求，记账方必须自行记录已用哈希（示例已实现） |
 
 `Backend` 是 `*ethclient.Client` 的子集；测试用 go-ethereum `ethclient/simulated` 内存链，CI 不需要网络。
 

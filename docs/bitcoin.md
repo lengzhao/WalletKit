@@ -8,9 +8,9 @@
 |---|---|---|
 | 地址类型 | P2WPKH（BIP143）、P2TR key path（BIP341 / BIP86，无脚本树） | P2PKH、P2SH-P2WPKH、多签、tapscript 不在 v1 范围，`SigningBytes` 直接拒绝 |
 | 网络 | `bitcoin.Signet`（v1 验收），另有 `Mainnet` / `Testnet` / `Regtest` | 链 ID 用 CAIP-2：`bip122:` + 创世块哈希前 32 位 |
-| 交易格式 | PSBT（BIP174），每个输入必须带 `WitnessUtxo` 且属于该账户 | 若带 `NonWitnessUtxo`，必须与 `WitnessUtxo` 一致 |
+| 交易格式 | PSBT（BIP174），每个输入必须带 `WitnessUtxo` 且属于该账户；P2WPKH 输入还必须带 `NonWitnessUtxo`（前序交易） | BIP143 的 sighash 只承诺本输入金额，仅凭 `WitnessUtxo` 可在两次批准间伪造金额、隐藏手续费（安全评审 BTC-1）；`NonWitnessUtxo` 必须与 `WitnessUtxo` 一致。`BuildTransfer` 要求 P2WPKH 的 `UTXO.PrevTx`，用 `Client.LoadPrevTxs` 获取并校验哈希 |
 | sighash | P2WPKH 只用 `SIGHASH_ALL`，P2TR 只用 `SIGHASH_DEFAULT` | PSBT 指定其他类型时拒绝 |
-| 广播与回执 | Esplora 兼容 REST（默认 `https://mempool.space/signet/api`） | `Client.UTXOs / Fees / Broadcast / TxStatus / WaitConfirmed` |
+| 广播与回执 | Esplora 兼容 REST（默认 `https://mempool.space/signet/api`） | `Client.UTXOs / Transaction / LoadPrevTxs / Fees / Broadcast / TxStatus / WaitConfirmed` |
 
 ## 签名字节
 
