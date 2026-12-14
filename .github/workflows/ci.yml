@@ -16,3 +16,4 @@ jobs:
       - run: go test -race ./...
       - run: go run ./examples/transfer
       - run: go test -race -v -run TestDrillOverHTTP ./examples/passkey
+      - run: go test -run '^$' -fuzz FuzzParsePayload -fuzztime 15s ./chains/bitcoin
