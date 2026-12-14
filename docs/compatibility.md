@@ -8,7 +8,7 @@
 |---|---|---|---|---|---|
 | Bitcoin | signet | UniSat | 1.7.x（GitHub 最新 release v1.7.4；Chrome 商店版本以验收时为准） | `window.unisat`：`switchChain('BITCOIN_SIGNET')`、`getPublicKey`、`signPsbt`、`pushPsbt`；广播回执用 mempool.space signet API | 待开发 |
 | Ethereum | Sepolia | MetaMask | 13.61.0 (2026-12-10) | EIP-6963 发现；`eth_requestAccounts`、`wallet_switchEthereumChain`、`eth_sendTransaction`、`personal_sign`、`eth_signTypedData_v4` | 待开发 |
-| Solana | devnet | Phantom | 验收时记录 | `window.phantom.solana` / Wallet Standard；`signTransaction` 后由 Go 侧经 devnet RPC 广播 | 待开发 |
+| Solana | devnet | Phantom | 验收时记录 | Wallet Standard（`standard:connect`、`solana:signTransaction`、`solana:signMessage`）；`signTransaction` 后由 Go 侧验签并经 devnet RPC 广播，见 [solana.md](solana.md) | 代码与自动化测试完成；devnet 模拟已实测，待真机 |
 | 任意 | — | Passkey | 见平台表 | `passkey` 包 + `examples/passkey` | 代码与自动化测试完成，待真机 |
 
 ## 已核实的限制（2026-12-14）

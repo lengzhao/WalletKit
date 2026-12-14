@@ -9,13 +9,13 @@
   │
   ├── Adapter[T,K,P]   每条链一个：规范签名字节 + 独立验签
   │     chains/evm      EIP-1559 / EIP-712 / personal_sign       (计划)
-  │     chains/solana   legacy + v0 message                      (计划)
+  │     chains/solana   legacy + v0 message、devnet RPC          (见 solana.md)
   │     chains/bitcoin  PSBT, P2WPKH / P2TR                      (计划)
   │
   ├── Signer[P]        谁持有密钥谁实现
   │     signer/ed25519mem   内存临时密钥（测试/示例）
   │     signer/keystore     加密密钥库（计划）
-  │     外部钱包            MetaMask / Phantom / UniSat 在浏览器签名，Go 侧只验签（计划）
+  │     外部钱包            MetaMask / Phantom / UniSat 在浏览器签名，Go 侧只验签（Phantom 已实现，其余计划）
   │
   └── passkey          WebAuthn 交易授权：Service + Guard(Signer)
 ```

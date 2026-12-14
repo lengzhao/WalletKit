@@ -9,6 +9,7 @@
 ```sh
 go run ./examples/transfer
 go run ./examples/passkey   # 浏览器打开 http://localhost:8080 进行 Passkey 演练
+go run ./examples/phantom   # 浏览器打开 http://localhost:8081，Phantom 在 devnet 上签名，Go 侧验签并广播
 go test -race ./...
 go vet ./...
 ```
@@ -33,7 +34,7 @@ proof, err := walletkit.Sign(ctx, adapter, account, tx, signer)
 
 ## 当前边界
 
-开发中，目标是 v1.0.0。尚无真实链适配、持久化密钥库和外部钱包接入，请勿用于真实资产。工作分解与兼容范围见 [docs/](docs/README.md)。
+开发中，目标是 v1.0.0。已有 Solana 适配（[docs/solana.md](docs/solana.md)），EVM、Bitcoin、持久化密钥库仍在开发，请勿用于真实资产。工作分解与兼容范围见 [docs/](docs/README.md)。
 
 ## 许可证
 
