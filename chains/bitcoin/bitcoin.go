@@ -2,11 +2,13 @@
 // (BIP143) and P2TR key-path (BIP341/BIP86) outputs.
 //
 // The transaction type is a *psbt.Packet whose inputs all spend outputs of the
-// account and carry a witness UTXO. The signing payload commits to the chain,
-// the account and every input's sighash; the sighashes commit to all outputs,
-// the spent amounts, the version and the lock time. Changing any of them
-// changes the payload, so a [passkey.Guard] approval covers the whole
-// transaction.
+// account and carry a witness UTXO; P2WPKH inputs must also carry the previous
+// transaction, because BIP143 sighashes commit only to each input's own amount
+// and a forged witness UTXO could otherwise hide the fee. The signing payload
+// commits to the chain, the account and every input's sighash; the sighashes
+// commit to all outputs, the spent amounts, the version and the lock time.
+// Changing any of them changes the payload, so a [passkey.Guard] approval
+// covers the whole transaction.
 //
 // Local keys sign through [KeySigner]. External wallets such as UniSat sign in
 // the browser: pass the returned PSBT to [SignaturesFromPSBT], then let
@@ -195,7 +197,15 @@ func sighashes(o owner, p *psbt.Packet) ([][32]byte, error) {
 		if u.Value <= 0 || u.Value > btcutil.MaxSatoshi {
 			return nil, fmt.Errorf("bitcoin: input %d has invalid amount %d", i, u.Value)
 		}
-		if nw := pin.NonWitnessUtxo; nw != nil {
+		// BIP143 sighashes commit only to the input's own amount, so a
+		// P2WPKH witness UTXO alone can lie about the fee across two
+		// approvals. Require the previous transaction to prove the amount.
+		// BIP341 sighashes commit to every amount, so P2TR does not need it.
+		nw := pin.NonWitnessUtxo
+		if nw == nil && o.kind == kindP2WPKH {
+			return nil, fmt.Errorf("bitcoin: P2WPKH input %d has no previous transaction", i)
+		}
+		if nw != nil {
 			prev := tx.TxIn[i].PreviousOutPoint
 			if nw.TxHash() != prev.Hash || int(prev.Index) >= len(nw.TxOut) ||
 				nw.TxOut[prev.Index].Value != u.Value || !bytes.Equal(nw.TxOut[prev.Index].PkScript, u.PkScript) {
@@ -210,14 +220,18 @@ func sighashes(o owner, p *psbt.Packet) ([][32]byte, error) {
 			return nil, fmt.Errorf("bitcoin: input %d requests sighash type %#x", i, uint32(pin.SighashType))
 		}
 		fetcher.AddPrevOut(tx.TxIn[i].PreviousOutPoint, u)
-		in += u.Value
+		if in += u.Value; in > btcutil.MaxSatoshi {
+			return nil, errors.New("bitcoin: input total exceeds the money supply")
+		}
 	}
 	var out int64
 	for i, txOut := range tx.TxOut {
 		if txOut.Value < 0 || txOut.Value > btcutil.MaxSatoshi {
 			return nil, fmt.Errorf("bitcoin: output %d has invalid amount", i)
 		}
-		out += txOut.Value
+		if out += txOut.Value; out > btcutil.MaxSatoshi {
+			return nil, errors.New("bitcoin: output total exceeds the money supply")
+		}
 	}
 	if out > in {
 		return nil, fmt.Errorf("bitcoin: outputs %d exceed inputs %d", out, in)
@@ -489,6 +503,9 @@ type UTXO struct {
 	Vout      uint32 `json:"vout"`
 	Value     int64  `json:"value"`
 	Confirmed bool   `json:"confirmed"`
+	// PrevTx is the transaction that created the output. BuildTransfer
+	// requires it for P2WPKH accounts (see Client.Transaction).
+	PrevTx *wire.MsgTx `json:"-"`
 }
 
 // Transfer describes a payment from the account.
@@ -531,7 +548,7 @@ func BuildTransfer(a Account, utxos []UTXO, t Transfer) (*psbt.Packet, error) {
 	sorted := append([]UTXO(nil), utxos...)
 	sort.SliceStable(sorted, func(i, j int) bool { return sorted[i].Value > sorted[j].Value })
 	tx := wire.NewMsgTx(2)
-	var values []int64
+	var used []UTXO
 	var in int64
 	fee := baseFee
 	for _, u := range sorted {
@@ -539,11 +556,14 @@ func BuildTransfer(a Account, utxos []UTXO, t Transfer) (*psbt.Packet, error) {
 			break
 		}
 		h, err := chainhash.NewHashFromStr(u.TxID)
-		if err != nil || u.Value <= 0 || in > math.MaxInt64-u.Value {
+		if err != nil || len(u.TxID) != 2*chainhash.HashSize || u.Value <= 0 || u.Value > btcutil.MaxSatoshi || in > math.MaxInt64-u.Value {
 			return nil, fmt.Errorf("bitcoin: invalid UTXO %s:%d", u.TxID, u.Vout)
 		}
+		if o.kind == kindP2WPKH && u.PrevTx == nil {
+			return nil, fmt.Errorf("bitcoin: UTXO %s:%d needs its previous transaction", u.TxID, u.Vout)
+		}
 		tx.AddTxIn(&wire.TxIn{PreviousOutPoint: wire.OutPoint{Hash: *h, Index: u.Vout}, Sequence: wire.MaxTxInSequenceNum - 2})
-		values = append(values, u.Value)
+		used = append(used, u)
 		in += u.Value
 		fee += inSize * t.FeeRate
 	}
@@ -559,10 +579,16 @@ func BuildTransfer(a Account, utxos []UTXO, t Transfer) (*psbt.Packet, error) {
 		return nil, err
 	}
 	for i := range tx.TxIn {
-		p.Inputs[i].WitnessUtxo = wire.NewTxOut(values[i], o.pkScript)
+		p.Inputs[i].WitnessUtxo = wire.NewTxOut(used[i].Value, o.pkScript)
+		if o.kind == kindP2WPKH {
+			p.Inputs[i].NonWitnessUtxo = used[i].PrevTx
+		}
 		if o.kind == kindP2TR {
 			p.Inputs[i].TaprootInternalKey = schnorr.SerializePubKey(a.Key)
 		}
+	}
+	if _, err := sighashes(o, p); err != nil {
+		return nil, err
 	}
 	return p, nil
 }

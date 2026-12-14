@@ -154,15 +154,35 @@ func newFixture(t *testing.T, addrType string) fixture {
 	if err != nil {
 		t.Fatal(err)
 	}
-	utxos := []UTXO{
-		{TxID: "7de20cbff686da83a54981d2b9bab3586f4ca7e48f57f5b55963115f3b334e9c", Vout: 1, Value: 60_000, Confirmed: true},
-		{TxID: "d7b7cab57b1393ace2d064f4d4a2cb8af6def61273e127517d44759b6dafdd99", Vout: 0, Value: 50_000, Confirmed: true},
-	}
+	utxos := fund(t, a, 60_000, 50_000)
 	p, err := BuildTransfer(a, utxos, Transfer{To: "tb1qw508d6qejxtdg4y5r3zarvary0c5xw7kxpjzsx", Amount: 100_000, FeeRate: 2})
 	if err != nil {
 		t.Fatal(err)
 	}
 	return fixture{key, a, Adapter{ChainID: Signet}, p}
+}
+
+// fund returns confirmed UTXOs of the account, each created by its own
+// previous transaction so P2WPKH inputs can prove their amounts.
+func fund(t testing.TB, a Account, values ...int64) []UTXO {
+	t.Helper()
+	addr, err := DecodeAddress(a.ChainID, a.Address)
+	if err != nil {
+		t.Fatal(err)
+	}
+	script, err := txscript.PayToAddrScript(addr)
+	if err != nil {
+		t.Fatal(err)
+	}
+	utxos := make([]UTXO, len(values))
+	for i, v := range values {
+		prev := wire.NewMsgTx(2)
+		prev.AddTxIn(&wire.TxIn{PreviousOutPoint: wire.OutPoint{Index: uint32(i)}})
+		prev.AddTxOut(wire.NewTxOut(1, []byte{txscript.OP_TRUE}))
+		prev.AddTxOut(wire.NewTxOut(v, script))
+		utxos[i] = UTXO{TxID: prev.TxHash().String(), Vout: 1, Value: v, Confirmed: true, PrevTx: prev}
+	}
+	return utxos
 }
 
 func clone(t *testing.T, p *psbt.Packet) *psbt.Packet {
@@ -305,7 +325,7 @@ func TestRejectsWrongNetworkAndAccount(t *testing.T) {
 		t.Error("address/key mismatch accepted")
 	}
 	// Mainnet recipient on signet.
-	if _, err := BuildTransfer(f.account, []UTXO{{TxID: "7de20cbff686da83a54981d2b9bab3586f4ca7e48f57f5b55963115f3b334e9c", Value: 1e6}},
+	if _, err := BuildTransfer(f.account, fund(t, f.account, 1e6),
 		Transfer{To: "bc1qw508d6qejxtdg4y5r3zarvary0c5xw7kv8f3t4", Amount: 1000, FeeRate: 1}); err == nil {
 		t.Error("mainnet recipient accepted on signet")
 	}
@@ -412,7 +432,7 @@ func TestWalletError(t *testing.T) {
 
 func TestBuildTransferLimits(t *testing.T) {
 	f := newFixture(t, "p2wpkh")
-	utxos := []UTXO{{TxID: "7de20cbff686da83a54981d2b9bab3586f4ca7e48f57f5b55963115f3b334e9c", Value: 10_000}}
+	utxos := fund(t, f.account, 10_000)
 	to := f.account.Address
 	if _, err := BuildTransfer(f.account, utxos, Transfer{To: to, Amount: 10_000, FeeRate: 1}); err == nil {
 		t.Error("insufficient funds accepted")
@@ -447,9 +467,54 @@ func FuzzParsePayload(f *testing.F) {
 func newFixtureF(f *testing.F) fixture {
 	key, _ := btcec.NewPrivateKey()
 	a, _ := NewAccount(Signet, "p2wpkh", key.PubKey())
-	p, err := BuildTransfer(a, []UTXO{{TxID: "7de20cbff686da83a54981d2b9bab3586f4ca7e48f57f5b55963115f3b334e9c", Value: 60_000}}, Transfer{To: a.Address, Amount: 1000, FeeRate: 1})
+	p, err := BuildTransfer(a, fund(f, a, 60_000), Transfer{To: a.Address, Amount: 1000, FeeRate: 1})
 	if err != nil {
 		f.Fatal(err)
 	}
 	return fixture{key, a, Adapter{ChainID: Signet}, p}
+}
+
+// BIP143 commits each sighash only to its own input amount. Two approvals
+// with different forged amounts could combine into a transaction with a
+// hidden fee, so P2WPKH inputs must carry a matching previous transaction.
+func TestP2WPKHRequiresPrevTx(t *testing.T) {
+	f := newFixture(t, "p2wpkh")
+	c := clone(t, f.tx)
+	c.Inputs[0].NonWitnessUtxo = nil
+	if _, err := f.ad.SigningBytes(f.account, c); err == nil {
+		t.Fatal("P2WPKH input without previous transaction accepted")
+	}
+	c = clone(t, f.tx)
+	c.Inputs[0].WitnessUtxo.Value = 10_000 // understate the amount
+	if _, err := f.ad.SigningBytes(f.account, c); err == nil {
+		t.Fatal("forged witness amount accepted")
+	}
+	utxos := fund(t, f.account, 60_000)
+	utxos[0].PrevTx = nil
+	if _, err := BuildTransfer(f.account, utxos, Transfer{To: f.account.Address, Amount: 1000, FeeRate: 1}); err == nil {
+		t.Fatal("BuildTransfer without previous transaction")
+	}
+	utxos = fund(t, f.account, 60_000)
+	utxos[0].Value = 70_000
+	if _, err := BuildTransfer(f.account, utxos, Transfer{To: f.account.Address, Amount: 1000, FeeRate: 1}); err == nil {
+		t.Fatal("BuildTransfer trusted a UTXO value contradicting its transaction")
+	}
+	// P2TR sighashes commit to all amounts; no previous transaction needed.
+	tr := newFixture(t, "p2tr")
+	if tr.tx.Inputs[0].NonWitnessUtxo != nil {
+		t.Fatal("P2TR input carries a previous transaction")
+	}
+}
+
+func TestOutputSumOverflow(t *testing.T) {
+	f := newFixture(t, "p2tr")
+	c := clone(t, f.tx)
+	script := c.UnsignedTx.TxOut[0].PkScript
+	for i := 0; i < 4400; i++ {
+		c.UnsignedTx.AddTxOut(wire.NewTxOut(21e14, script))
+		c.Outputs = append(c.Outputs, psbt.POutput{})
+	}
+	if _, err := f.ad.SigningBytes(f.account, c); err == nil {
+		t.Fatal("overflowing outputs accepted")
+	}
 }

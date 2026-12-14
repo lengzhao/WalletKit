@@ -8,20 +8,51 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"sync"
 	"testing"
 
 	"github.com/lengzhao/WalletKit/chains/bitcoin"
 
 	"github.com/btcsuite/btcd/btcec/v2"
 	"github.com/btcsuite/btcd/btcutil/psbt"
+	"github.com/btcsuite/btcd/txscript"
+	"github.com/btcsuite/btcd/wire"
 )
 
-// fakeMempool serves one confirmed UTXO and reports every tx as confirmed.
+// fakeMempool serves one confirmed UTXO (created by a transaction it can
+// also serve as hex) and reports every tx as confirmed.
 func fakeMempool(t *testing.T) *httptest.Server {
+	var mu sync.Mutex
+	txs := map[string]*wire.MsgTx{}
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /address/{addr}/utxo", func(w http.ResponseWriter, r *http.Request) {
-		io.WriteString(w, `[{"txid":"7de20cbff686da83a54981d2b9bab3586f4ca7e48f57f5b55963115f3b334e9c","vout":0,"value":100000,"status":{"confirmed":true}},
+		addr, err := bitcoin.DecodeAddress(bitcoin.Signet, r.PathValue("addr"))
+		if err != nil {
+			http.Error(w, err.Error(), 400)
+			return
+		}
+		script, _ := txscript.PayToAddrScript(addr)
+		prev := wire.NewMsgTx(2)
+		prev.AddTxIn(&wire.TxIn{})
+		prev.AddTxOut(wire.NewTxOut(100000, script))
+		id := prev.TxHash().String()
+		mu.Lock()
+		txs[id] = prev
+		mu.Unlock()
+		io.WriteString(w, `[{"txid":"`+id+`","vout":0,"value":100000,"status":{"confirmed":true}},
 			{"txid":"d7b7cab57b1393ace2d064f4d4a2cb8af6def61273e127517d44759b6dafdd99","vout":0,"value":500000,"status":{"confirmed":false}}]`)
+	})
+	mux.HandleFunc("GET /tx/{id}/hex", func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		tx := txs[r.PathValue("id")]
+		mu.Unlock()
+		if tx == nil {
+			http.NotFound(w, r)
+			return
+		}
+		var buf bytes.Buffer
+		tx.Serialize(&buf)
+		io.WriteString(w, hex.EncodeToString(buf.Bytes()))
 	})
 	mux.HandleFunc("GET /v1/fees/recommended", func(w http.ResponseWriter, r *http.Request) {
 		io.WriteString(w, `{"fastestFee":2,"halfHourFee":1,"hourFee":1,"economyFee":1,"minimumFee":1}`)

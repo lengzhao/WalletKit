@@ -1,6 +1,7 @@
 package bitcoin
 
 import (
+	"bytes"
 	"context"
 	"encoding/hex"
 	"errors"
@@ -43,6 +44,12 @@ func TestClient(t *testing.T) {
 		}
 		io.WriteString(w, got.Hash().String())
 	})
+	prev := f.tx.Inputs[0].NonWitnessUtxo
+	mux.HandleFunc("GET /tx/{id}/hex", func(w http.ResponseWriter, r *http.Request) {
+		var buf bytes.Buffer
+		prev.Serialize(&buf)
+		io.WriteString(w, hex.EncodeToString(buf.Bytes())) // same tx for every id
+	})
 	mux.HandleFunc("GET /tx/{id}/status", func(w http.ResponseWriter, r *http.Request) {
 		if r.PathValue("id") != txid {
 			http.NotFound(w, r)
@@ -62,6 +69,15 @@ func TestClient(t *testing.T) {
 	utxos, err := c.UTXOs(ctx, f.account.Address)
 	if err != nil || len(utxos) != 1 || utxos[0].Value != 1234 || !utxos[0].Confirmed {
 		t.Fatalf("utxos %+v %v", utxos, err)
+	}
+	if got, err := c.Transaction(ctx, prev.TxHash().String()); err != nil || got.TxHash() != prev.TxHash() {
+		t.Fatalf("transaction: %v", err)
+	}
+	if _, err := c.Transaction(ctx, txid); err == nil {
+		t.Fatal("explorer substituted a different transaction")
+	}
+	if err := c.LoadPrevTxs(ctx, utxos); err == nil {
+		t.Fatal("LoadPrevTxs accepted a mismatched transaction")
 	}
 	if fees, err := c.Fees(ctx); err != nil || fees.HalfHour != 2 {
 		t.Fatalf("fees %+v %v", fees, err)
@@ -134,6 +150,9 @@ func TestSignetBroadcast(t *testing.T) {
 		if u.Confirmed {
 			utxos = append(utxos, u)
 		}
+	}
+	if err := c.LoadPrevTxs(ctx, utxos); err != nil {
+		t.Fatal(err)
 	}
 	fees, err := c.Fees(ctx)
 	if err != nil {

@@ -17,6 +17,7 @@ import (
 	"fmt"
 	"log"
 	"net/http"
+	"sort"
 	"sync"
 	"time"
 
@@ -37,6 +38,11 @@ func main() {
 	log.Printf("UniSat signet demo on http://%s", *addr)
 	log.Fatal(http.ListenAndServe(*addr, newServer(&bitcoin.Client{BaseURL: *api})))
 }
+
+const (
+	maxInputs  = 20  // UTXOs considered per transfer (largest first)
+	maxFeeRate = 100 // sat/vB cap on the explorer's recommendation
+)
 
 type pending struct {
 	account bitcoin.Account
@@ -112,12 +118,23 @@ func (s *server) build(w http.ResponseWriter, r *http.Request) {
 			utxos = append(utxos, u)
 		}
 	}
+	if len(utxos) > maxInputs {
+		sort.Slice(utxos, func(i, j int) bool { return utxos[i].Value > utxos[j].Value })
+		utxos = utxos[:maxInputs]
+	}
+	// P2WPKH amounts must be proven by their previous transactions.
+	if err := s.client.LoadPrevTxs(r.Context(), utxos); err != nil {
+		fail(w, err)
+		return
+	}
 	fees, err := s.client.Fees(r.Context())
 	if err != nil {
 		fail(w, err)
 		return
 	}
-	p, err := bitcoin.BuildTransfer(a, utxos, bitcoin.Transfer{To: req.To, Amount: req.Amount, FeeRate: max(fees.HalfHour, 1)})
+	// The explorer is not trusted to set an arbitrary fee.
+	rate := min(max(fees.HalfHour, 1), maxFeeRate)
+	p, err := bitcoin.BuildTransfer(a, utxos, bitcoin.Transfer{To: req.To, Amount: req.Amount, FeeRate: rate})
 	if err != nil {
 		fail(w, err)
 		return

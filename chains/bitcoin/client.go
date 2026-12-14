@@ -100,6 +100,47 @@ func (c *Client) UTXOs(ctx context.Context, address string) ([]UTXO, error) {
 	return utxos, nil
 }
 
+// Transaction fetches a transaction by txid and checks that it hashes to
+// txid, so a P2WPKH UTXO's amount is proven rather than taken on trust.
+func (c *Client) Transaction(ctx context.Context, txid string) (*wire.MsgTx, error) {
+	h, err := chainhash.NewHashFromStr(txid)
+	if err != nil || len(txid) != 64 {
+		return nil, fmt.Errorf("bitcoin: invalid txid %q", txid)
+	}
+	var raw string
+	if err := c.do(ctx, http.MethodGet, "/tx/"+txid+"/hex", nil, &raw); err != nil {
+		return nil, err
+	}
+	b, err := hex.DecodeString(raw)
+	if err != nil {
+		return nil, fmt.Errorf("bitcoin: transaction %s: %w", txid, err)
+	}
+	tx := new(wire.MsgTx)
+	if err := tx.Deserialize(bytes.NewReader(b)); err != nil {
+		return nil, fmt.Errorf("bitcoin: transaction %s: %w", txid, err)
+	}
+	if tx.TxHash() != *h {
+		return nil, fmt.Errorf("bitcoin: explorer returned a different transaction for %s", txid)
+	}
+	return tx, nil
+}
+
+// LoadPrevTxs sets PrevTx on every UTXO that lacks it, as BuildTransfer
+// requires for P2WPKH accounts.
+func (c *Client) LoadPrevTxs(ctx context.Context, utxos []UTXO) error {
+	for i := range utxos {
+		if utxos[i].PrevTx != nil {
+			continue
+		}
+		tx, err := c.Transaction(ctx, utxos[i].TxID)
+		if err != nil {
+			return err
+		}
+		utxos[i].PrevTx = tx
+	}
+	return nil
+}
+
 // Fees returns the recommended fee rates.
 func (c *Client) Fees(ctx context.Context) (Fees, error) {
 	var f Fees
@@ -137,6 +178,9 @@ func (c *Client) TxStatus(ctx context.Context, txid string) (Status, error) {
 // WaitConfirmed polls until txid is in a block or ctx ends. Transient errors
 // (including ErrNotFound right after broadcast) are retried.
 func (c *Client) WaitConfirmed(ctx context.Context, txid string, every time.Duration) (Status, error) {
+	if every <= 0 {
+		every = 5 * time.Second
+	}
 	t := time.NewTicker(every)
 	defer t.Stop()
 	var last error
