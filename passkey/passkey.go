@@ -29,6 +29,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"sync/atomic"
 	"time"
 
 	walletkit "github.com/lengzhao/WalletKit"
@@ -52,6 +53,10 @@ type Intent struct {
 }
 
 // Authorization proves that a user approved one Intent with one credential.
+// Only FinishAuthorization creates valid values: a literal, a value whose
+// fields were changed, or one whose approval window (the ceremony TTL) has
+// passed is rejected. It can be used
+// once, by Guard or by a management call, and copies share that single use.
 type Authorization struct {
 	UserID       []byte
 	CredentialID []byte
@@ -59,6 +64,38 @@ type Authorization struct {
 	Account      string
 	PayloadHash  [32]byte
 	ApprovedAt   time.Time
+
+	grant *grant
+}
+
+type grant struct {
+	sealed  [32]byte // digest of the exported fields at issue time
+	used    atomic.Bool
+	expires time.Time
+	now     func() time.Time
+}
+
+func (a *Authorization) digest() [32]byte {
+	h := sha256.New()
+	for _, f := range [][]byte{a.UserID, a.CredentialID, []byte(a.ChainID), []byte(a.Account), a.PayloadHash[:]} {
+		h.Write(binary.BigEndian.AppendUint32(nil, uint32(len(f))))
+		h.Write(f)
+	}
+	return [32]byte(h.Sum(nil))
+}
+
+// use consumes the authorization. Check everything else first: a failed
+// check must not burn it.
+func (a *Authorization) use() error {
+	switch {
+	case a == nil || a.grant == nil || a.digest() != a.grant.sealed:
+		return fmt.Errorf("%w: authorization missing, modified or not issued by FinishAuthorization", walletkit.ErrUnauthorized)
+	case !a.grant.now().Before(a.grant.expires):
+		return fmt.Errorf("%w: authorization expired", walletkit.ErrUnauthorized)
+	case !a.grant.used.CompareAndSwap(false, true):
+		return fmt.Errorf("%w: authorization already used", walletkit.ErrUnauthorized)
+	}
+	return nil
 }
 
 // User is an account holder. Credentials must contain only active passkeys.
@@ -76,11 +113,13 @@ func (u *User) WebAuthnCredentials() []webauthn.Credential { return u.Credential
 
 // Pending is a server-side ceremony record. It never leaves the server.
 type Pending struct {
-	Kind    string // "register" or "authorize"
-	UserID  []byte
-	Session webauthn.SessionData
-	Nonce   []byte
-	Expires time.Time
+	Kind   string // "register" or "authorize"
+	UserID []byte
+	// Approved records that an existing passkey approved this registration.
+	Approved bool
+	Session  webauthn.SessionData
+	Nonce    []byte
+	Expires  time.Time
 }
 
 // Store persists users, credentials and pending ceremonies. Take must delete
@@ -89,7 +128,9 @@ type Pending struct {
 type Store interface {
 	User(ctx context.Context, userID []byte) (*User, error)
 	AddCredential(ctx context.Context, userID []byte, c webauthn.Credential) error
-	// UpdateCredential stores the new sign counter and flags.
+	// UpdateCredential stores the new sign counter and flags. It must not
+	// lower a stored non-zero counter (concurrent ceremonies may finish out
+	// of order).
 	UpdateCredential(ctx context.Context, userID []byte, c webauthn.Credential) error
 	RevokeCredential(ctx context.Context, userID, credentialID []byte) error
 	PutPending(ctx context.Context, id string, p Pending) error
@@ -140,16 +181,20 @@ func New(cfg Config, store Store) (*Service, error) {
 	return &Service{wa: wa, store: store, ttl: cfg.TTL, now: cfg.Now}, nil
 }
 
-// BeginRegistration starts adding a passkey. When the user already has active
-// passkeys, approval must be a valid Authorization from FinishAuthorization for
-// RegistrationIntent(userID); otherwise approval is ignored and the caller is
-// responsible for having authenticated the user (first enrollment or recovery).
-func (s *Service) BeginRegistration(ctx context.Context, user *User, approval *Authorization) (string, *protocol.CredentialCreation, error) {
-	if len(user.Credentials) > 0 {
-		want := RegistrationIntent(user.ID)
-		if approval == nil || !bytes.Equal(approval.UserID, user.ID) || approval.ChainID != want.ChainID ||
-			approval.Account != want.Account || approval.PayloadHash != sha256.Sum256(want.Payload) {
-			return "", nil, fmt.Errorf("%w: adding a passkey requires approval from an existing passkey", walletkit.ErrUnauthorized)
+// BeginRegistration starts adding a passkey to the stored user. When the user
+// has active passkeys, approval must come from FinishAuthorization for
+// RegistrationIntent(userID), signed by one of them, within its TTL; it is
+// consumed. With no active passkey approval is ignored and the caller must
+// already have authenticated the user (first enrollment or recovery).
+func (s *Service) BeginRegistration(ctx context.Context, userID []byte, approval *Authorization) (string, *protocol.CredentialCreation, error) {
+	user, err := s.store.User(ctx, userID)
+	if err != nil {
+		return "", nil, fmt.Errorf("passkey: load user: %w", err)
+	}
+	approved := len(user.Credentials) > 0
+	if approved {
+		if err := s.useManagement(user, RegistrationIntent(user.ID), approval); err != nil {
+			return "", nil, fmt.Errorf("adding a passkey requires approval from an existing passkey: %w", err)
 		}
 	}
 	exclude := make([]protocol.CredentialDescriptor, len(user.Credentials))
@@ -160,7 +205,7 @@ func (s *Service) BeginRegistration(ctx context.Context, user *User, approval *A
 	if err != nil {
 		return "", nil, fmt.Errorf("passkey: begin registration: %w", err)
 	}
-	id, err := s.put(ctx, Pending{Kind: "register", UserID: user.ID, Session: *session})
+	id, err := s.put(ctx, Pending{Kind: "register", UserID: user.ID, Approved: approved, Session: *session})
 	if err != nil {
 		return "", nil, err
 	}
@@ -176,6 +221,11 @@ func (s *Service) FinishRegistration(ctx context.Context, ceremonyID string, res
 	user, err := s.store.User(ctx, p.UserID)
 	if err != nil {
 		return nil, fmt.Errorf("passkey: load user: %w", err)
+	}
+	// A ceremony opened while the user had no passkey cannot complete after
+	// one was enrolled: that would add a second passkey without approval.
+	if len(user.Credentials) > 0 && !p.Approved {
+		return nil, fmt.Errorf("%w: a passkey was enrolled meanwhile; approval is required", walletkit.ErrUnauthorized)
 	}
 	parsed, err := protocol.ParseCredentialCreationResponseBytes(response)
 	if err != nil {
@@ -203,6 +253,41 @@ func RegistrationIntent(userID []byte) Intent {
 		Payload: append([]byte("walletkit/passkey/add-credential/v1:"), userID...),
 		Summary: "Add a passkey to this account",
 	}
+}
+
+// RevokeIntent is the management intent an active passkey approves before
+// credentialID is revoked.
+func RevokeIntent(userID, credentialID []byte) Intent {
+	return Intent{
+		ChainID: ManagementChain,
+		Account: base64.RawURLEncoding.EncodeToString(userID),
+		Payload: revokePayload(userID, credentialID),
+		Summary: "Remove passkey " + base64.RawURLEncoding.EncodeToString(credentialID) + " from this account",
+	}
+}
+
+func revokePayload(userID, credentialID []byte) []byte {
+	b := []byte("walletkit/passkey/revoke-credential/v1:")
+	b = binary.BigEndian.AppendUint32(b, uint32(len(userID)))
+	b = append(b, userID...)
+	return append(b, credentialID...)
+}
+
+// useManagement checks that approval authorizes want for user, was signed by
+// one of user's active passkeys, and consumes it.
+func (s *Service) useManagement(user *User, want Intent, approval *Authorization) error {
+	if approval == nil || !bytes.Equal(approval.UserID, user.ID) || approval.ChainID != want.ChainID ||
+		approval.Account != want.Account || approval.PayloadHash != sha256.Sum256(want.Payload) {
+		return fmt.Errorf("%w: approval does not match the requested change", walletkit.ErrUnauthorized)
+	}
+	active := false
+	for _, c := range user.Credentials {
+		active = active || bytes.Equal(c.ID, approval.CredentialID)
+	}
+	if !active {
+		return fmt.Errorf("%w: approving passkey is no longer active", walletkit.ErrUnauthorized)
+	}
+	return approval.use()
 }
 
 // BeginAuthorization returns WebAuthn request options whose challenge is bound
@@ -263,18 +348,38 @@ func (s *Service) FinishAuthorization(ctx context.Context, ceremonyID string, in
 	if err := s.store.UpdateCredential(ctx, user.ID, *cred); err != nil {
 		return nil, fmt.Errorf("passkey: update credential: %w", err)
 	}
-	return &Authorization{
-		UserID:       user.ID,
-		CredentialID: cred.ID,
+	auth := &Authorization{
+		UserID:       bytes.Clone(user.ID),
+		CredentialID: bytes.Clone(cred.ID),
 		ChainID:      intent.ChainID,
 		Account:      intent.Account,
 		PayloadHash:  sha256.Sum256(intent.Payload),
 		ApprovedAt:   s.now(),
-	}, nil
+		grant:        &grant{expires: s.now().Add(s.ttl), now: s.now},
+	}
+	auth.grant.sealed = auth.digest()
+	return auth, nil
 }
 
-// Revoke disables a passkey. Pending ceremonies using it will fail.
-func (s *Service) Revoke(ctx context.Context, userID, credentialID []byte) error {
+// Revoke disables a passkey after an active passkey (possibly the same one)
+// approved RevokeIntent(userID, credentialID). Pending ceremonies using the
+// revoked passkey will fail.
+func (s *Service) Revoke(ctx context.Context, userID, credentialID []byte, approval *Authorization) error {
+	user, err := s.store.User(ctx, userID)
+	if err != nil {
+		return fmt.Errorf("passkey: load user: %w", err)
+	}
+	if err := s.useManagement(user, RevokeIntent(userID, credentialID), approval); err != nil {
+		return err
+	}
+	return s.store.RevokeCredential(ctx, userID, credentialID)
+}
+
+// RecoveryRevoke disables a passkey without passkey approval. Revoking the
+// last passkey reopens first enrollment, so call it only after verifying the
+// user's identity out of band (the account recovery process), never from a
+// route reachable with an ordinary session.
+func (s *Service) RecoveryRevoke(ctx context.Context, userID, credentialID []byte) error {
 	return s.store.RevokeCredential(ctx, userID, credentialID)
 }
 

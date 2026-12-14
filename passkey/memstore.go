@@ -81,6 +81,9 @@ func (m *MemStore) UpdateCredential(_ context.Context, id []byte, c webauthn.Cre
 	if u, ok := m.users[string(id)]; ok {
 		for i, e := range u.user.Credentials {
 			if bytes.Equal(e.ID, c.ID) {
+				if c.Authenticator.SignCount < e.Authenticator.SignCount {
+					return errors.New("passkey: signature counter went backwards")
+				}
 				u.user.Credentials[i] = c
 				return nil
 			}

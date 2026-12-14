@@ -392,7 +392,7 @@ func TestPasskeyAuthorizedTx(t *testing.T) {
 	store.PutUser(passkey.User{ID: userID, Name: "alice", DisplayName: "Alice"})
 	user := func() *passkey.User { u, _ := store.User(ctx, userID); return u }
 	dev := virtualauthn.New(rpID, origin)
-	id, opts, err := svc.BeginRegistration(ctx, user(), nil)
+	id, opts, err := svc.BeginRegistration(ctx, userID, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

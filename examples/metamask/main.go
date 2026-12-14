@@ -17,6 +17,7 @@ import (
 	"fmt"
 	"log"
 	"math/big"
+	"mime"
 	"net/http"
 	"strings"
 	"sync"
@@ -27,6 +28,7 @@ import (
 	"github.com/ethereum/go-ethereum/common/math"
 	"github.com/ethereum/go-ethereum/core/types"
 	"github.com/ethereum/go-ethereum/ethclient"
+	gethrpc "github.com/ethereum/go-ethereum/rpc"
 	"github.com/ethereum/go-ethereum/signer/core/apitypes"
 
 	walletkit "github.com/lengzhao/WalletKit"
@@ -57,7 +59,10 @@ type server struct {
 
 	mu      sync.Mutex
 	pending map[string]*request
+	used    map[common.Hash]bool // transaction hashes that completed a request
 }
+
+const maxPending = 1000
 
 func main() {
 	addr := flag.String("addr", "localhost:8081", "listen address")
@@ -65,16 +70,20 @@ func main() {
 	explorer := flag.String("explorer", "https://sepolia.etherscan.io", "block explorer base URL")
 	flag.Parse()
 
-	client, err := ethclient.Dial(*rpc)
+	c, err := gethrpc.DialOptions(context.Background(), *rpc, gethrpc.WithHTTPClient(&http.Client{Timeout: 30 * time.Second}))
 	if err != nil {
 		log.Fatal(err)
 	}
-	s, err := newServer(context.Background(), client, *rpc, *explorer)
+	client := ethclient.NewClient(c)
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	s, err := newServer(ctx, client, *rpc, *explorer)
+	cancel()
 	if err != nil {
 		log.Fatal(err)
 	}
 	log.Printf("WalletKit MetaMask demo on http://%s (chain %d via %s)", *addr, s.chainID, *rpc)
-	srv := &http.Server{Addr: *addr, Handler: s.routes(), ReadHeaderTimeout: 10 * time.Second}
+	srv := &http.Server{Addr: *addr, Handler: s.routes(), ReadHeaderTimeout: 10 * time.Second,
+		ReadTimeout: 30 * time.Second, WriteTimeout: s.wait + time.Minute, IdleTimeout: 2 * time.Minute}
 	log.Fatal(srv.ListenAndServe())
 }
 
@@ -85,7 +94,7 @@ func newServer(ctx context.Context, b evm.Backend, rpcURL, explorer string) (*se
 	}
 	return &server{
 		backend: b, chainID: id.Uint64(), rpcURL: rpcURL, explorer: strings.TrimRight(explorer, "/"),
-		poll: 3 * time.Second, wait: 3 * time.Minute, pending: map[string]*request{},
+		poll: 3 * time.Second, wait: 3 * time.Minute, pending: map[string]*request{}, used: map[common.Hash]bool{},
 	}, nil
 }
 
@@ -99,7 +108,14 @@ func (s *server) routes() http.Handler {
 	mux.HandleFunc("GET /api/config", s.config)
 	mux.HandleFunc("POST /api/prepare", s.prepare)
 	mux.HandleFunc("POST /api/finish", s.finish)
-	return mux
+	// Requiring JSON forces a CORS preflight, so other sites cannot post here.
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if ct, _, _ := mime.ParseMediaType(r.Header.Get("Content-Type")); r.Method == http.MethodPost && ct != "application/json" {
+			http.Error(w, "Content-Type must be application/json", http.StatusUnsupportedMediaType)
+			return
+		}
+		mux.ServeHTTP(w, r)
+	})
 }
 
 func (s *server) config(w http.ResponseWriter, _ *http.Request) {
@@ -182,8 +198,20 @@ func (s *server) prepare(w http.ResponseWriter, r *http.Request) {
 	}
 	id := hex.EncodeToString(nonce)
 	s.mu.Lock()
-	s.pending[id] = p
+	for k, v := range s.pending {
+		if time.Now().After(v.expires) {
+			delete(s.pending, k)
+		}
+	}
+	full := len(s.pending) >= maxPending
+	if !full {
+		s.pending[id] = p
+	}
 	s.mu.Unlock()
+	if full {
+		fail(w, errors.New("too many open requests"))
+		return
+	}
 	reply(w, map[string]any{"id": id, "method": method, "params": params})
 }
 
@@ -261,6 +289,23 @@ func (s *server) finishTx(w http.ResponseWriter, ctx context.Context, p *request
 		return
 	}
 	hash := common.BytesToHash(b)
+	// Reserve the hash so one payment cannot complete two requests.
+	s.mu.Lock()
+	if s.used[hash] {
+		s.mu.Unlock()
+		fail(w, fmt.Errorf("%w: transaction %s already used", walletkit.ErrUnauthorized, hash.Hex()))
+		return
+	}
+	s.used[hash] = true
+	s.mu.Unlock()
+	ok := false
+	defer func() {
+		if !ok {
+			s.mu.Lock()
+			delete(s.used, hash)
+			s.mu.Unlock()
+		}
+	}()
 	ctx, cancel := context.WithTimeout(ctx, s.wait)
 	defer cancel()
 	receipt, err := evm.WaitReceipt(ctx, s.backend, hash, s.poll)
@@ -272,6 +317,7 @@ func (s *server) finishTx(w http.ResponseWriter, ctx context.Context, p *request
 		fail(w, verr)
 		return
 	}
+	ok = true
 	status := "success"
 	if err != nil {
 		status = "reverted"

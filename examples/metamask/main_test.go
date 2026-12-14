@@ -165,6 +165,17 @@ func TestMetaMaskFlow(t *testing.T) {
 			t.Fatalf("bob balance %v", bal)
 		}
 	})
+	t.Run("reused_transaction_hash", func(t *testing.T) {
+		p1 := w.prepare("tx", bob, "0.001")
+		hash := w.send(p1, nil)
+		p2 := w.prepare("tx", bob, "0.001") // a second request for the same payment
+		if code, out := w.post("/api/finish", map[string]any{"id": p1.ID, "result": hash}); code != http.StatusOK {
+			t.Fatalf("%d %v", code, out)
+		}
+		if code, out := w.post("/api/finish", map[string]any{"id": p2.ID, "result": hash}); code != http.StatusForbidden {
+			t.Fatalf("one payment completed two requests: %d %v", code, out)
+		}
+	})
 	t.Run("substituted_transaction", func(t *testing.T) {
 		p := w.prepare("tx", bob, "0.001")
 		hash := w.send(p, func(tx *types.DynamicFeeTx) { tx.Value = big.NewInt(params.Ether / 100) })

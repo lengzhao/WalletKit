@@ -5,35 +5,33 @@ import (
 	"crypto/sha256"
 	"crypto/subtle"
 	"fmt"
-	"sync"
 
 	walletkit "github.com/lengzhao/WalletKit"
 )
 
 // Guard returns a signer that signs only the payload approved by auth, and
-// only once. Pass it to walletkit.Sign in place of the chain signer.
+// only once: auth is consumed by the first matching signature, across every
+// Guard built from it. Pass it to walletkit.Sign in place of the chain signer.
 func Guard[P any](inner walletkit.Signer[P], auth *Authorization) walletkit.Signer[P] {
 	return &guard[P]{inner: inner, auth: auth}
 }
 
 type guard[P any] struct {
-	mu    sync.Mutex
-	used  bool
 	inner walletkit.Signer[P]
 	auth  *Authorization
 }
 
 func (g *guard[P]) Sign(ctx context.Context, payload []byte) (P, error) {
 	var zero P
-	g.mu.Lock()
-	defer g.mu.Unlock()
-	if g.auth == nil || g.used {
-		return zero, fmt.Errorf("%w: authorization missing or already used", walletkit.ErrUnauthorized)
+	if g.auth == nil {
+		return zero, fmt.Errorf("%w: authorization missing", walletkit.ErrUnauthorized)
 	}
 	h := sha256.Sum256(payload)
 	if subtle.ConstantTimeCompare(h[:], g.auth.PayloadHash[:]) != 1 {
 		return zero, fmt.Errorf("%w: payload differs from approved transaction", walletkit.ErrUnauthorized)
 	}
-	g.used = true
+	if err := g.auth.use(); err != nil {
+		return zero, err
+	}
 	return g.inner.Sign(ctx, payload)
 }

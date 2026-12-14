@@ -3,15 +3,14 @@ package bitcoin
 import (
 	"bytes"
 	"context"
-	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"os"
 	"testing"
-	"time"
 
 	walletkit "github.com/lengzhao/WalletKit"
+	"github.com/lengzhao/WalletKit/internal/virtualauthn"
 	"github.com/lengzhao/WalletKit/passkey"
 
 	"github.com/btcsuite/btcd/btcec/v2"
@@ -353,7 +352,33 @@ func TestRejectsWrongNetworkAndAccount(t *testing.T) {
 func TestPasskeyGuard(t *testing.T) {
 	f := newFixture(t, "p2tr")
 	payload := must(f.ad.SigningBytes(f.account, f.tx))
-	auth := &passkey.Authorization{ChainID: Signet, Account: f.account.Address, PayloadHash: sha256.Sum256(payload), ApprovedAt: time.Now()}
+	const rpID, origin = "wallet.example.com", "https://wallet.example.com"
+	ctx := context.Background()
+	store := passkey.NewMemStore()
+	svc, err := passkey.New(passkey.Config{RPID: rpID, RPDisplayName: "WalletKit", RPOrigins: []string{origin}}, store)
+	if err != nil {
+		t.Fatal(err)
+	}
+	userID := []byte("user-btc")
+	store.PutUser(passkey.User{ID: userID, Name: "alice"})
+	dev := virtualauthn.New(rpID, origin)
+	id, opts, err := svc.BeginRegistration(ctx, userID, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := svc.FinishRegistration(ctx, id, dev.Create(opts)); err != nil {
+		t.Fatal(err)
+	}
+	user, _ := store.User(ctx, userID)
+	intent := passkey.Intent{ChainID: Signet, Account: f.account.Address, Payload: payload, Summary: "Send from signet"}
+	id, assertion, err := svc.BeginAuthorization(ctx, user, intent)
+	if err != nil {
+		t.Fatal(err)
+	}
+	auth, err := svc.FinishAuthorization(ctx, id, intent, dev.Get(assertion, userID))
+	if err != nil {
+		t.Fatal(err)
+	}
 
 	tampered := clone(t, f.tx)
 	tampered.UnsignedTx.TxOut[0].Value -= 1000

@@ -74,6 +74,11 @@ func TestBroadcastAndReceipt(t *testing.T) {
 	if _, err := evm.VerifySent(ctx, b.Client(), mallory, tx, hash); !errors.Is(err, walletkit.ErrInvalidProof) {
 		t.Fatalf("VerifySent accepted another sender: %v", err)
 	}
+	later := *tx
+	later.Nonce++ // a request created after this transaction was sent
+	if _, err := evm.VerifySent(ctx, b.Client(), acct, &later, hash); !errors.Is(err, walletkit.ErrInvalidProof) {
+		t.Fatalf("VerifySent accepted a transaction older than the request: %v", err)
+	}
 	unpriced := &types.DynamicFeeTx{ChainID: tx.ChainID, To: tx.To, Value: tx.Value}
 	if _, err := evm.VerifySent(ctx, b.Client(), acct, unpriced, hash); err != nil {
 		t.Fatalf("VerifySent without wallet-chosen fees: %v", err)

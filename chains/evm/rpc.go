@@ -102,6 +102,8 @@ func WaitReceipt(ctx context.Context, b Backend, hash common.Hash, interval time
 		switch {
 		case err != nil && ctxDone(ctx) != nil:
 			return nil, ctxDone(ctx)
+		case err == nil && r.TxHash != hash:
+			return nil, fmt.Errorf("receipt %s: node returned receipt for %s", hash.Hex(), r.TxHash.Hex())
 		case err == nil && r.Status == types.ReceiptStatusSuccessful:
 			return r, nil
 		case err == nil:
@@ -132,9 +134,15 @@ func ctxDone(ctx context.Context) error {
 // VerifySent checks a transaction that an external wallet signed and
 // broadcast itself (MetaMask eth_sendTransaction; MetaMask does not support
 // eth_signTransaction). It fetches hash and requires sender, chain,
-// recipient, value, calldata and access list to equal want. Nonce and fees
-// may differ because the wallet chooses them. A mismatch wraps
-// ErrInvalidProof; it detects, but cannot undo, a substituted transaction.
+// recipient, value, calldata and access list to equal want, and the nonce to
+// be at least want.Nonce. Fees and a higher nonce may differ because the
+// wallet chooses them. A mismatch wraps ErrInvalidProof; it detects, but
+// cannot undo, a substituted transaction.
+//
+// Set want.Nonce to the account's pending nonce when the request is created
+// (Prepare does) so transactions mined earlier are rejected. VerifySent is
+// stateless: two requests for the same payment accept the same hash, so
+// callers that credit payments must record which hashes they consumed.
 func VerifySent(ctx context.Context, b Backend, a Account, want *types.DynamicFeeTx, hash common.Hash) (*types.Transaction, error) {
 	chainID, err := checkBackend(ctx, b, a)
 	if err != nil {
@@ -146,6 +154,9 @@ func VerifySent(ctx context.Context, b Backend, a Account, want *types.DynamicFe
 	tx, _, err := b.TransactionByHash(ctx, hash)
 	if err != nil {
 		return nil, fmt.Errorf("transaction %s: %w", hash.Hex(), err)
+	}
+	if tx.Hash() != hash {
+		return nil, fmt.Errorf("%w: node returned transaction %s for %s", walletkit.ErrInvalidProof, tx.Hash().Hex(), hash.Hex())
 	}
 	if err := matchSent(chainID, a, want, tx); err != nil {
 		return nil, fmt.Errorf("%w: %s: %w", walletkit.ErrInvalidProof, hash.Hex(), err)
@@ -183,6 +194,8 @@ func matchSent(chainID *big.Int, a Account, want *types.DynamicFeeTx, got *types
 	switch {
 	case from != a.Key:
 		return fmt.Errorf("sent by %s, want %s", from.Hex(), a.Key.Hex())
+	case got.Nonce() < want.Nonce:
+		return fmt.Errorf("nonce %d predates the request (want ≥ %d)", got.Nonce(), want.Nonce)
 	case !sameTo(got.To(), want.To):
 		return fmt.Errorf("recipient %v, want %v", got.To(), want.To)
 	case got.Value().Cmp(want.Value) != 0:
