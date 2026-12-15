@@ -12,7 +12,17 @@ PORT=${PORT:-8790}
 DEVTOOLS=${DEVTOOLS:-9333}
 CHROME=${CHROME:-"/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"}
 work=$(mktemp -d)
-trap 'kill ${demo:-} ${chrome:-} 2>/dev/null || true; wait || true; rm -rf "$work"' EXIT
+cleanup() {
+  kill ${demo:-} ${chrome:-} 2>/dev/null || true
+  wait || true
+  # Chromium helpers may flush the profile after the parent exits.
+  for delay in 1 2 4; do
+    sleep "$delay"
+    rm -rf "$work" && return 0
+  done
+  return 1
+}
+trap cleanup EXIT
 (cd "$root/examples/passkey" && go build -o "$work/demo" .)
 "$work/demo" -addr "localhost:$PORT" -origin "http://localhost:$PORT" >"$work/demo.log" 2>&1 &
 demo=$!
