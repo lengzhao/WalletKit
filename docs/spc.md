@@ -5,7 +5,7 @@
 > **状态（2026-12-15）**
 > - 代码、单元测试、HTTP 演练测试已完成。
 > - 真 Chrome 159（headless，虚拟平台认证器，DevTools 自动接受/拒绝 SPC 弹窗）**模拟演练**14 项全部通过（见[模拟结果](#模拟结果chrome-159)）。
-> - **原生弹窗实际显示什么尚未实测**：完整地址是否截断、大金额是否失真、工具行是否完整，都需要 Rock 真机确认（见[真机演练](#真机演练rock)）。在实测记录提交前，WalletKit **不宣称**原生确认等于可信确认，只宣称"签名绑定了请求浏览器展示的内容"。
+> - **macOS Chrome 159 会截断收款地址**。签名绑定完整地址，但无法仅凭弹窗核对全部字符。页面应展示完整地址，不能把签名成功视为用户已核对完整地址。
 
 ## 流程
 
@@ -44,16 +44,16 @@
 
 ## 可见性分级（GoChainKit 账户 v3 转账）
 
-"请求原生展示"指 WalletKit 把字段放进 SPC 请求，浏览器也把它写回 clientData（模拟已证实）。**用户是否真能在弹窗里完整看到，必须真机确认**，在此之前一律按"待实测"处理。
+2026-12-15，macOS Chrome 159 真机记录。使用 Chrome 内置凭据，nonce 8 的 10 GCK 交易通过 SPC，内存节点接受。另一次 nonce 9 的截图仅证明以下字段可见，不证明该笔签名成功。同环境使用 1Password 凭据时普通 WebAuthn 成功，SPC 批准后未出现 Touch ID，返回 NotAllowedError，原因未确定。
 
 | 字段 | 页面展示 | SPC 请求字段 | 原生弹窗实际可见 | 签名绑定 |
 |---|---|---|---|---|
-| 收款地址（完整 64 位 hex，无昵称） | ✅ | `payeeName` | 待实测（是否截断/省略中间） | ✅ |
-| 金额（最小单位整数，不缩放） | ✅ | `total.value` | 待实测（大数如 2^53+1 是否失真、是否被加小数位） | ✅ |
-| 单位 `GCK` | ✅ | `total.currency` | 待实测（是否显示为代码、是否被误渲染为货币符号） | ✅ |
-| 手续费 | ✅ | `instrument.displayName` | 待实测（工具行长度上限） | ✅ |
-| 源分片 → 目的分片 | ✅ | `instrument.displayName` | 待实测 | ✅ |
-| nonce | ✅ | `instrument.displayName` | 待实测 | ✅ |
+| 收款地址（完整 64 位 hex，无昵称） | ✅ | `payeeName` | 尾部截断 | ✅ |
+| 金额（最小单位整数，不缩放） | ✅ | `total.value` | 11.00，大数待测 | ✅ |
+| 单位 `GCK` | ✅ | `total.currency` | GCK | ✅ |
+| 手续费 | ✅ | `instrument.displayName` | fee 3 GCK | ✅ |
+| 源分片 → 目的分片 | ✅ | `instrument.displayName` | shard 0 → shard 1 | ✅ |
+| nonce | ✅ | `instrument.displayName` | nonce 9 | ✅ |
 | 付款账户 | ✅ | — | ❌ 不展示 | ✅（签名信封含公钥） |
 | 执行链 ID / 签名域 | ✅ | — | ❌ 不展示 | ✅ |
 | 法币等价 | ❌ 不提供 | — | ❌ | — |
@@ -71,7 +71,7 @@
 
 | 平台 / 浏览器 | SPC | 认证器 | 文档结论 | 模拟 | 实测 |
 |---|---|---|---|---|---|
-| macOS Chrome（Apple Silicon / T2） | 支持 | Chrome 配置文件内的 Touch ID 凭据（不是 iCloud 钥匙串，不跨设备同步） | 支持 | Chrome 159.0.8154.59 headless，14/14 通过 | 待 Rock |
+| macOS Chrome（Apple Silicon / T2） | 支持 | Chrome 配置文件内的 Touch ID 凭据（不是 iCloud 钥匙串，不跨设备同步） | 支持 | Chrome 159.0.8154.59 headless，14/14 通过 | Chrome 内置凭据通过，收款地址截断 |
 | Windows Chrome / Edge | 支持 | Windows Hello | 支持 | — | 待 Rock（可选） |
 | Android Chrome | 支持 | Google Play 服务 / 密码管理器（同账号同步） | 支持；无 Play 服务时 `unavailable-unknown-reason` | — | 待 Rock（需 HTTPS 隧道） |
 | Linux / ChromeOS Chrome | 不支持 | — | `unavailable-feature-not-enabled` | — | — |

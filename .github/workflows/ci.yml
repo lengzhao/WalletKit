@@ -15,7 +15,12 @@ jobs:
       - run: go vet ./...
       - run: go test -race ./...
       - run: go run ./examples/transfer
-      - run: go test -race -v -run TestDrillOverHTTP ./examples/passkey
+      - name: WebAuthn and SPC HTTP drills
+        working-directory: examples/passkey
+        run: |
+          go mod verify
+          go vet ./...
+          go test -race -count=1 -v ./...
 
   # chains/gochainkit is a nested module: the root ./... does not include it.
   gochainkit:
