@@ -8,9 +8,10 @@
 
 ```sh
 go run ./examples/transfer
-go run ./examples/passkey   # 浏览器打开 http://localhost:8080 进行 Passkey 演练
 go test -race ./...
 go vet ./...
+(cd chains/gochainkit && go test ./...)   # GoChainKit 账户 v3（独立模块）
+(cd examples/passkey && go run .)         # 浏览器打开 http://localhost:8080：Passkey / SPC 演练（独立模块）
 ```
 
 示例每次生成临时 Ed25519 密钥，在虚构的 demo-1 链上为一笔给 bob 的转账签名。程序退出后不保存密钥，不连接节点或广播交易。
@@ -29,7 +30,7 @@ proof, err := walletkit.Sign(ctx, adapter, account, tx, signer)
 
 ## Passkey 交易授权
 
-[passkey](passkey/passkey.go) 把一笔交易的规范签名字节绑定进 WebAuthn challenge，验证断言后由 `passkey.Guard` 只放行那一笔签名。篡改、重放、错误来源、未验证用户、克隆认证器和已撤销凭据都会返回 `walletkit.ErrUnauthorized`。设计说明见 [docs/authorization.md](docs/authorization.md)。
+[passkey](passkey/passkey.go) 把一笔交易的规范签名字节绑定进 WebAuthn challenge，验证断言后由 `passkey.Guard` 只放行那一笔签名。篡改、重放、错误来源、未验证用户、克隆认证器和已撤销凭据都会返回 `walletkit.ErrUnauthorized`。设计说明见 [docs/authorization.md](docs/authorization.md)。需要在浏览器原生弹窗中确认交易明细时，使用 Secure Payment Confirmation（`BeginPaymentConfirmation`），见 [docs/spc.md](docs/spc.md)。
 
 ## 当前边界
 

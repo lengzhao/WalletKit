@@ -1,17 +1,24 @@
-// Command passkey is a local demo for real-device passkey drills: register,
-// authorize a transaction, sign it with a guarded key, and observe that
-// tampering, replay, wrong origins and revoked passkeys are rejected.
+// Command passkey is a local demo for real-device drills: register passkeys,
+// approve a GoChainKit account v3 transfer either with an ordinary WebAuthn
+// passkey prompt or with the browser's native Secure Payment Confirmation
+// (SPC) dialog, sign it with a guarded GoChainKit keystore key, and observe
+// that tampering, replay, substitution, wrong origins and revoked passkeys
+// are rejected. The platform (two shards) and its account engines run in
+// memory: no network, no real funds.
 //
-//	go run ./examples/passkey                      # http://localhost:8080
-//	go run ./examples/passkey -rpid demo.example.com -origin https://demo.example.com
+//	cd examples/passkey && go run .              # http://localhost:8080
+//	go run . -addr localhost:8790 -origin http://localhost:8790
+//	go run . -rpid demo.example.com -origin https://demo.example.com
 //
 // Phones need HTTPS on a real domain; put the demo behind a TLS tunnel and pass
 // its host as -rpid and its URL as -origin. Keys live in memory only.
 package main
 
 import (
+	"bytes"
 	"context"
 	"crypto/ed25519"
+	"crypto/sha256"
 	_ "embed"
 	"encoding/base64"
 	"encoding/hex"
@@ -19,6 +26,9 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"image"
+	"image/color"
+	"image/png"
 	"log"
 	"mime"
 	"net"
@@ -28,50 +38,39 @@ import (
 	"time"
 
 	walletkit "github.com/lengzhao/WalletKit"
+	"github.com/lengzhao/WalletKit/chains/gochainkit"
 	"github.com/lengzhao/WalletKit/passkey"
-	"github.com/lengzhao/WalletKit/signer/ed25519mem"
+
+	assetcap "github.com/lengzhao/GoChainKit/cap/asset"
+	keycap "github.com/lengzhao/GoChainKit/cap/keystore"
+	"github.com/lengzhao/GoChainKit/core"
+	"github.com/lengzhao/GoChainKit/keystore"
+	gcked "github.com/lengzhao/GoChainKit/keystore/ed25519"
+	kssigner "github.com/lengzhao/GoChainKit/keystore/signer"
+	"github.com/lengzhao/GoChainKit/model/account"
 )
 
 //go:embed index.html
 var page []byte
 
-type account = walletkit.Account[ed25519.PublicKey]
-
-type transfer struct {
-	To     string `json:"to"`
-	Amount uint64 `json:"amount"`
-	Nonce  uint64 `json:"nonce"`
-}
-
-type demoChain struct{}
-
-func (demoChain) SigningBytes(a account, t transfer) ([]byte, error) {
-	if t.To == "" || t.Amount == 0 {
-		return nil, errors.New("recipient and amount are required")
-	}
-	return json.Marshal(struct {
-		Domain, ChainID, From string
-		Transfer              transfer
-	}{"walletkit/demo/transfer/v1", a.ChainID, a.Address, t})
-}
-
-func (d demoChain) Verify(a account, t transfer, p []byte) error {
-	b, err := d.SigningBytes(a, t)
-	if err != nil {
-		return err
-	}
-	return ed25519mem.Verify(a.Key, b, p)
-}
+// unit is the code shown for amounts: GoChainKit base units, unscaled. It is
+// not a fiat currency and has no fiat equivalent.
+const unit = "GCK"
 
 type server struct {
 	svc     *passkey.Service
 	store   *passkey.MemStore
-	signer  *ed25519mem.Signer
-	account account
+	origin  string
+	p       *gochainkit.Platform
+	engines []*account.Engine
+	signer  gochainkit.KeystoreSigner
+	account gochainkit.Account
 	userID  []byte
+	icon    []byte
 
 	mu       sync.Mutex
 	nonce    uint64
+	spcCreds map[string]bool     // credentials registered for SPC
 	pending  map[string]ceremony // authorization ceremony -> what it approves
 	approval *passkey.Authorization
 }
@@ -81,7 +80,8 @@ type server struct {
 // is rejected there, then they are swept.
 type ceremony struct {
 	purpose    string // "tx" | "add-passkey" | "revoke"
-	tx         transfer
+	spc        bool
+	tx         gochainkit.Tx
 	credential []byte // for "revoke"
 	created    time.Time
 }
@@ -101,10 +101,34 @@ func main() {
 	if err != nil {
 		log.Fatal(err)
 	}
-	log.Printf("WalletKit passkey demo on http://%s (rpID=%s origin=%s)", *addr, *rpID, *origin)
+	log.Printf("WalletKit passkey/SPC demo on http://%s (rpID=%s origin=%s)", *addr, *rpID, *origin)
 	srv := &http.Server{Addr: *addr, Handler: logRequests(h), ReadHeaderTimeout: 10 * time.Second,
 		ReadTimeout: 30 * time.Second, WriteTimeout: 30 * time.Second, IdleTimeout: 2 * time.Minute}
 	log.Fatal(srv.ListenAndServe())
+}
+
+// newPlatform builds a two-shard in-memory GoChainKit platform and the
+// account engine (the node's transaction rules) of each shard.
+func newPlatform() (*gochainkit.Platform, []*account.Engine, error) {
+	pid := sha256.Sum256([]byte("walletkit-passkey-demo"))
+	p := &gochainkit.Platform{Platform: hex.EncodeToString(pid[:])}
+	fees := []account.FeeRule{{Transfer: 1, CrossTransfer: 3, GasPrice: 1}, {Transfer: 2, CrossTransfer: 5, GasPrice: 2}}
+	var engines []*account.Engine
+	for i := range uint32(2) {
+		network := account.ShardNetwork(pid[:], i)
+		e, err := account.New(account.Config{Network: network, Signatures: gcked.Verifier{},
+			Shard: &account.ShardConfig{Platform: pid[:], ID: i, Count: 2}, Fees: account.FeeTable{fees[i]}})
+		if err != nil {
+			return nil, nil, err
+		}
+		chain := sha256.Sum256([]byte("chain/" + network))
+		if err := e.BindChain(core.ID(chain[:])); err != nil {
+			return nil, nil, err
+		}
+		engines = append(engines, e)
+		p.Shards = append(p.Shards, gochainkit.Shard{ID: i, Network: network, Chain: hex.EncodeToString(chain[:]), Fees: fees[i]})
+	}
+	return p, engines, nil
 }
 
 func newServer(rpID, origin string) (http.Handler, error) {
@@ -113,14 +137,30 @@ func newServer(rpID, origin string) (http.Handler, error) {
 	if err != nil {
 		return nil, err
 	}
-	signer, pub, err := ed25519mem.New()
+	p, engines, err := newPlatform()
+	if err != nil {
+		return nil, err
+	}
+	_, priv, err := ed25519.GenerateKey(nil)
+	if err != nil {
+		return nil, err
+	}
+	ks := keystore.NewMemory()
+	if err := ks.Create(context.Background(), keycap.ID("demo"), priv); err != nil {
+		return nil, err
+	}
+	gs, err := kssigner.New(kssigner.Config{KeyID: "demo"}, kssigner.Deps{Store: ks})
+	if err != nil {
+		return nil, err
+	}
+	acct, err := p.KeystoreAccount(context.Background(), gs)
 	if err != nil {
 		return nil, err
 	}
 	s := &server{
-		svc: svc, store: store, signer: signer, userID: []byte("demo-user"),
-		account: account{ChainID: "demo-1", Address: hex.EncodeToString(pub), Key: pub},
-		pending: map[string]ceremony{},
+		svc: svc, store: store, origin: origin, p: p, engines: engines, signer: gochainkit.KeystoreSigner{S: gs},
+		account: acct, userID: []byte("demo-user"), icon: iconPNG(),
+		spcCreds: map[string]bool{}, pending: map[string]ceremony{},
 	}
 	store.PutUser(passkey.User{ID: s.userID, Name: "demo", DisplayName: "WalletKit demo user"})
 
@@ -129,12 +169,30 @@ func newServer(rpID, origin string) (http.Handler, error) {
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
 		w.Write(page)
 	})
+	mux.HandleFunc("GET /spc-icon.png", func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "image/png")
+		w.Write(s.icon)
+	})
 	mux.HandleFunc("GET /api/state", s.state)
 	mux.HandleFunc("POST /api/register/begin", s.registerBegin)
 	mux.HandleFunc("POST /api/register/finish", s.registerFinish)
 	mux.HandleFunc("POST /api/authorize/begin", s.authorizeBegin)
 	mux.HandleFunc("POST /api/authorize/finish", s.authorizeFinish)
 	return sameOrigin(origin, mux)
+}
+
+// iconPNG is the SPC instrument icon: browsers require one and refuse the
+// dialog when it cannot be fetched (iconMustBeShown).
+func iconPNG() []byte {
+	img := image.NewRGBA(image.Rect(0, 0, 32, 32))
+	for y := range 32 {
+		for x := range 32 {
+			img.Set(x, y, color.RGBA{0x1f, 0x6f, 0xeb, 0xff})
+		}
+	}
+	var b bytes.Buffer
+	png.Encode(&b, img)
+	return b.Bytes()
 }
 
 // sameOrigin rejects cross-site and DNS-rebinding requests: POSTs must be
@@ -184,25 +242,43 @@ func (s *server) state(w http.ResponseWriter, r *http.Request) {
 		ID        string `json:"id"`
 		SignCount uint32 `json:"signCount"`
 		Backup    bool   `json:"backupEligible"`
+		SPC       bool   `json:"spc"`
 	}
 	var creds []cred
+	s.mu.Lock()
 	for _, c := range s.user(r.Context()).Credentials {
-		creds = append(creds, cred{base64.RawURLEncoding.EncodeToString(c.ID), c.Authenticator.SignCount, c.Flags.BackupEligible})
+		id := base64.RawURLEncoding.EncodeToString(c.ID)
+		creds = append(creds, cred{id, c.Authenticator.SignCount, c.Flags.BackupEligible, s.spcCreds[id]})
 	}
-	reply(w, map[string]any{"account": s.account.Address, "chain": s.account.ChainID, "credentials": creds})
+	s.mu.Unlock()
+	reply(w, map[string]any{"account": s.account.Address, "chain": s.account.ChainID, "credentials": creds, "unit": unit,
+		"shards": s.p.Shards})
 }
 
+// registerBegin starts a registration; {"spc":true} requests an SPC-capable
+// passkey (payment extension, platform authenticator, discoverable).
 func (s *server) registerBegin(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		SPC bool `json:"spc"`
+	}
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1024)).Decode(&req); err != nil {
+		fail(w, err)
+		return
+	}
 	s.mu.Lock()
 	approval := s.approval
 	s.approval = nil
 	s.mu.Unlock()
-	id, opts, err := s.svc.BeginRegistration(r.Context(), s.userID, approval)
+	begin := s.svc.BeginRegistration
+	if req.SPC {
+		begin = s.svc.BeginPaymentRegistration
+	}
+	id, opts, err := begin(r.Context(), s.userID, approval)
 	if err != nil {
 		fail(w, err)
 		return
 	}
-	reply(w, map[string]any{"ceremony": id, "options": opts})
+	reply(w, map[string]any{"ceremony": id, "options": opts, "spc": req.SPC})
 }
 
 func (s *server) registerFinish(w http.ResponseWriter, r *http.Request) {
@@ -216,38 +292,73 @@ func (s *server) registerFinish(w http.ResponseWriter, r *http.Request) {
 		fail(w, err)
 		return
 	}
-	reply(w, map[string]any{"registered": base64.RawURLEncoding.EncodeToString(cred.ID)})
-}
-
-func (s *server) intent(t transfer) (passkey.Intent, error) {
-	b, err := demoChain{}.SigningBytes(s.account, t)
-	if err != nil {
-		return passkey.Intent{}, err
+	id := base64.RawURLEncoding.EncodeToString(cred.ID)
+	if r.URL.Query().Get("spc") == "1" {
+		s.mu.Lock()
+		s.spcCreds[id] = true
+		s.mu.Unlock()
 	}
-	return passkey.Intent{ChainID: s.account.ChainID, Account: s.account.Address, Payload: b,
-		Summary: fmt.Sprintf("Send %d to %s on %s (nonce %d)", t.Amount, t.To, s.account.ChainID, t.Nonce)}, nil
+	reply(w, map[string]any{"registered": id})
 }
 
-// authorizeBegin starts a transaction, "add passkey" or "revoke passkey" approval.
+func (s *server) display() gochainkit.Display {
+	return gochainkit.Display{Unit: unit, Icon: s.origin + "/spc-icon.png"}
+}
+
+// txRequest is the transfer the page asks for. Shard and DstShard are
+// explicit; the fee is the executing shard's quote and the nonce is assigned
+// by the server.
+type txRequest struct {
+	To     string  `json:"to"` // 64 hex characters
+	Amount uint64  `json:"amount"`
+	Shard  uint32  `json:"shard"`
+	Dst    *uint32 `json:"dst"`
+}
+
+func (s *server) buildTx(req txRequest) (gochainkit.Tx, error) {
+	to, err := gochainkit.ParseAddress(req.To)
+	if err != nil {
+		return gochainkit.Tx{}, err
+	}
+	t := gochainkit.Tx{Kind: account.KindTransfer, Shard: account.ShardID(req.Shard), To: to, Amount: req.Amount}
+	if req.Dst != nil && *req.Dst != req.Shard {
+		t.Kind, t.DstShard = account.KindXTransfer, account.ShardID(*req.Dst)
+	}
+	if t.Fee, err = s.p.Quote(t); err != nil {
+		return gochainkit.Tx{}, err
+	}
+	s.mu.Lock()
+	s.nonce++
+	t.Nonce = s.nonce
+	s.mu.Unlock()
+	return t, nil
+}
+
+// authorizeBegin starts a transaction, "add passkey" or "revoke passkey"
+// approval. Transactions use {"mode":"spc"} for the native dialog, otherwise
+// an ordinary passkey prompt. An SPC ceremony never accepts an ordinary
+// assertion: there is no silent fallback.
 func (s *server) authorizeBegin(w http.ResponseWriter, r *http.Request) {
 	var req struct {
 		Purpose    string `json:"purpose"`
-		To         string `json:"to"`
-		Amount     uint64 `json:"amount"`
+		Mode       string `json:"mode"`
 		Credential string `json:"credential"`
+		txRequest
 	}
 	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096)).Decode(&req); err != nil {
 		fail(w, err)
 		return
 	}
-	c := ceremony{purpose: req.Purpose, created: time.Now()}
+	c := ceremony{purpose: req.Purpose, spc: req.Mode == "spc", created: time.Now()}
 	switch req.Purpose {
 	case "add-passkey", "revoke":
+		c.spc = false
 	case "tx":
-		s.mu.Lock()
-		s.nonce++
-		c.tx = transfer{To: req.To, Amount: req.Amount, Nonce: s.nonce}
-		s.mu.Unlock()
+		var err error
+		if c.tx, err = s.buildTx(req.txRequest); err != nil {
+			fail(w, err)
+			return
+		}
 	default:
 		fail(w, fmt.Errorf("unknown purpose %q", req.Purpose))
 		return
@@ -259,15 +370,28 @@ func (s *server) authorizeBegin(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	intent, err := s.intentFor(c, false)
+	intent, err := s.intentFor(c, "")
 	if err != nil {
 		fail(w, err)
 		return
 	}
-	id, opts, err := s.svc.BeginAuthorization(r.Context(), s.user(r.Context()), intent)
+	out := map[string]any{"summary": intent.Summary}
+	var id string
+	if c.spc {
+		var spc *passkey.PaymentRequest
+		id, spc, err = s.svc.BeginPaymentConfirmation(r.Context(), s.user(r.Context()), intent)
+		out["spc"] = spc
+	} else {
+		var opts any
+		id, opts, err = s.svc.BeginAuthorization(r.Context(), s.user(r.Context()), intent)
+		out["options"] = opts
+	}
 	if err != nil {
 		fail(w, err)
 		return
+	}
+	if c.purpose == "tx" {
+		out["tx"] = s.view(c.tx, intent)
 	}
 	s.mu.Lock()
 	for k, v := range s.pending {
@@ -284,11 +408,33 @@ func (s *server) authorizeBegin(w http.ResponseWriter, r *http.Request) {
 		fail(w, errors.New("too many open ceremonies"))
 		return
 	}
-	reply(w, map[string]any{"ceremony": id, "options": opts, "summary": intent.Summary})
+	out["ceremony"] = id
+	reply(w, out)
 }
 
-// authorizeFinish verifies the assertion. With tamper=1 the server changes the
-// amount after approval to demonstrate that the authorization does not carry over.
+// view is what the page shows before approval, with the values the SPC
+// dialog is asked to show natively; the rest is bound by the signature only.
+func (s *server) view(t gochainkit.Tx, intent passkey.Intent) map[string]any {
+	dst := *t.Shard
+	if t.DstShard != nil {
+		dst = *t.DstShard
+	}
+	chain, _ := s.p.Chain(*t.Shard)
+	h := sha256.Sum256(intent.Payload)
+	return map[string]any{
+		"from": s.account.Address, "to": hex.EncodeToString(t.To[:]), "amount": t.Amount, "unit": unit,
+		"fee": t.Fee, "shard": *t.Shard, "dst": dst, "nonce": t.Nonce,
+		"chain": hex.EncodeToString([]byte(chain)), "payloadSHA256": hex.EncodeToString(h[:]),
+		"native": map[string]string{
+			"payeeName": intent.Payment.PayeeName, "total": intent.Payment.Value + " " + intent.Payment.Currency,
+			"instrument": intent.Payment.InstrumentName,
+		},
+	}
+}
+
+// authorizeFinish verifies the assertion. With tamper=amount or tamper=payee
+// the server changes the transaction after approval to demonstrate that the
+// approval does not carry over.
 func (s *server) authorizeFinish(w http.ResponseWriter, r *http.Request) {
 	body, err := passkey.ResponseBody(r)
 	if err != nil {
@@ -303,7 +449,7 @@ func (s *server) authorizeFinish(w http.ResponseWriter, r *http.Request) {
 		fail(w, fmt.Errorf("%w: unknown or used ceremony", walletkit.ErrUnauthorized))
 		return
 	}
-	intent, err := s.intentFor(c, r.URL.Query().Get("tamper") == "1")
+	intent, err := s.intentFor(c, r.URL.Query().Get("tamper"))
 	if err != nil {
 		fail(w, err)
 		return
@@ -313,7 +459,6 @@ func (s *server) authorizeFinish(w http.ResponseWriter, r *http.Request) {
 		fail(w, err)
 		return
 	}
-	tx := c.tx
 	switch c.purpose {
 	case "revoke":
 		if err := s.svc.Revoke(r.Context(), s.userID, c.credential, auth); err != nil {
@@ -329,20 +474,25 @@ func (s *server) authorizeFinish(w http.ResponseWriter, r *http.Request) {
 		reply(w, map[string]any{"approved": "add-passkey", "next": "register the new passkey now"})
 		return
 	}
-	sig, err := walletkit.Sign(r.Context(), demoChain{}, s.account, tx, passkey.Guard(s.signer, auth))
+	signed, err := gochainkit.Sign(r.Context(), s.p, s.account, c.tx, passkey.Guard[[]byte](s.signer, auth))
 	if err != nil {
 		fail(w, err)
 		return
 	}
+	data, _ := base64.StdEncoding.DecodeString(signed.Data)
+	if _, err := s.engines[signed.Shard].DecodeTransaction(data); err != nil {
+		fail(w, fmt.Errorf("node rejected the signed transaction: %w", err))
+		return
+	}
 	reply(w, map[string]any{
-		"signed": intent.Summary, "credential": base64.RawURLEncoding.EncodeToString(auth.CredentialID),
-		"payloadSHA256": hex.EncodeToString(auth.PayloadHash[:]), "signature": hex.EncodeToString(sig),
+		"signed": intent.Summary, "spc": auth.SPC, "credential": base64.RawURLEncoding.EncodeToString(auth.CredentialID),
+		"payloadSHA256": hex.EncodeToString(auth.PayloadHash[:]), "txID": signed.ID, "nodeAccepted": true,
 	})
 }
 
-// intentFor rebuilds what c approves. With tamper the amount is changed, to
-// show that an approval does not carry over to a different transaction.
-func (s *server) intentFor(c ceremony, tamper bool) (passkey.Intent, error) {
+// intentFor rebuilds what c approves. With tamper the amount or recipient is
+// changed, to show that an approval does not carry over.
+func (s *server) intentFor(c ceremony, tamper string) (passkey.Intent, error) {
 	switch c.purpose {
 	case "add-passkey":
 		return passkey.RegistrationIntent(s.userID), nil
@@ -350,10 +500,16 @@ func (s *server) intentFor(c ceremony, tamper bool) (passkey.Intent, error) {
 		return passkey.RevokeIntent(s.userID, c.credential), nil
 	}
 	tx := c.tx
-	if tamper {
+	switch tamper {
+	case "", "0":
+	case "1", "amount":
 		tx.Amount *= 100
+	case "payee":
+		tx.To = assetcap.Address(sha256.Sum256([]byte("mallory")))
+	default:
+		return passkey.Intent{}, fmt.Errorf("unknown tamper %q", tamper)
 	}
-	return s.intent(tx)
+	return gochainkit.Adapter{P: s.p}.PaymentIntent(s.account, tx, s.display())
 }
 
 func reply(w http.ResponseWriter, v any) {

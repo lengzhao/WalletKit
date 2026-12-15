@@ -10,6 +10,7 @@
 | Ethereum | Sepolia | MetaMask | 13.61.0 (2026-12-10) | EIP-6963 发现；`eth_requestAccounts`、`wallet_switchEthereumChain`、`eth_sendTransaction`、`personal_sign`、`eth_signTypedData_v4` | 待开发 |
 | Solana | devnet | Phantom | 验收时记录 | `window.phantom.solana` / Wallet Standard；`signTransaction` 后由 Go 侧经 devnet RPC 广播 | 待开发 |
 | 任意 | — | Passkey | 见平台表 | `passkey` 包 + `examples/passkey` | 代码与自动化测试完成，待真机 |
+| GoChainKit 账户 v3 | 内存平台 | SPC 原生确认 | 见 [spc.md 兼容表](spc.md#兼容表) | `BeginPaymentConfirmation` + `gochainkit.Adapter.PaymentIntent` | Chrome 159 模拟通过，macOS Chrome 真机通过，地址尾部截断 |
 
 ## 已核实的限制（2026-12-14）
 

@@ -56,8 +56,12 @@ func (a *Authenticator) authData(flags byte, attested []byte) []byte {
 	return append(out, attested...)
 }
 
-func (a *Authenticator) clientData(typ string, challenge protocol.URLEncodedBase64) []byte {
-	b, _ := json.Marshal(map[string]any{"type": typ, "challenge": b64.EncodeToString(challenge), "origin": a.Origin, "crossOrigin": false})
+func (a *Authenticator) clientData(typ string, challenge []byte, extra map[string]any) []byte {
+	m := map[string]any{"type": typ, "challenge": b64.EncodeToString(challenge), "origin": a.Origin, "crossOrigin": false}
+	for k, v := range extra {
+		m[k] = v
+	}
+	b, _ := json.Marshal(m)
 	return b
 }
 
@@ -93,7 +97,7 @@ func (a *Authenticator) Create(opts *protocol.CredentialCreation) []byte {
 	return mustJSON(map[string]any{
 		"id": b64.EncodeToString(a.ID), "rawId": b64.EncodeToString(a.ID), "type": "public-key",
 		"response": map[string]any{
-			"clientDataJSON":    b64.EncodeToString(a.clientData("webauthn.create", opts.Response.Challenge)),
+			"clientDataJSON":    b64.EncodeToString(a.clientData("webauthn.create", opts.Response.Challenge, nil)),
 			"attestationObject": b64.EncodeToString(att),
 		},
 	})
@@ -101,10 +105,17 @@ func (a *Authenticator) Create(opts *protocol.CredentialCreation) []byte {
 
 // Get answers navigator.credentials.get, incrementing the signature counter.
 func (a *Authenticator) Get(opts *protocol.CredentialAssertion, userHandle []byte) []byte {
+	return a.Assert("webauthn.get", opts.Response.Challenge, userHandle, nil)
+}
+
+// Assert returns an assertion whose client data has the given type and
+// challenge plus the extra members (e.g. "payment" for Secure Payment
+// Confirmation, whose type is "payment.get"), incrementing the counter.
+func (a *Authenticator) Assert(typ string, challenge []byte, userHandle []byte, extra map[string]any) []byte {
 	a.Count++
 	authData := a.authData(a.flags(0), nil)
-	cd := a.clientData("webauthn.get", opts.Response.Challenge)
-	return mustJSON(map[string]any{
+	cd := a.clientData(typ, challenge, extra)
+	out := map[string]any{
 		"id": b64.EncodeToString(a.ID), "rawId": b64.EncodeToString(a.ID), "type": "public-key",
 		"response": map[string]any{
 			"clientDataJSON":    b64.EncodeToString(cd),
@@ -112,7 +123,13 @@ func (a *Authenticator) Get(opts *protocol.CredentialAssertion, userHandle []byt
 			"signature":         b64.EncodeToString(a.sign(authData, cd)),
 			"userHandle":        b64.EncodeToString(userHandle),
 		},
-	})
+	}
+	if typ == "payment.get" {
+		// Chrome returns an (empty) "payment" client extension output for
+		// every SPC assertion although no WebAuthn extension was requested.
+		out["clientExtensionResults"] = map[string]any{"payment": map[string]any{}}
+	}
+	return mustJSON(out)
 }
 
 func mustJSON(v any) []byte {
