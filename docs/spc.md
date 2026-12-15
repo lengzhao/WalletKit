@@ -6,6 +6,7 @@
 > - 代码、单元测试、HTTP 演练测试已完成。
 > - 真 Chrome 159（headless，虚拟平台认证器，DevTools 自动接受/拒绝 SPC 弹窗）**模拟演练**14 项全部通过（见[模拟结果](#模拟结果chrome-159)）。
 > - **macOS Chrome 159 会截断收款地址**。签名绑定完整地址，但无法仅凭弹窗核对全部字符。页面应展示完整地址，不能把签名成功视为用户已核对完整地址。
+> - 跟进（G4b）：演练页在批准前醒目展示完整地址与截断提示；工具行可选前置地址尾号（[评估](#收款地址截断与尾号辅助)）；金额 2^53±1 对照，区分规范原值、签名回传值、人工观察值；失败按阶段记录。尾号与大金额的**原生弹窗显示仍待 Rock 真机复核**（[复核步骤](#真机复核g4b)）。
 
 ## 流程
 
@@ -31,7 +32,7 @@
 | `passkey` | `Service.BeginPaymentConfirmation` | 发起 SPC 仪式，返回原样交给浏览器的 `PaymentRequest`（`iconMustBeShown: true`）。 |
 | `passkey` | `Service.FinishAuthorization` | 两种仪式共用。SPC 仪式只接受 `payment.get` 且展示一致的断言；普通仪式只接受 `webauthn.get`。 |
 | `passkey` | `Authorization.SPC` | 是否来自 SPC。计入封存摘要，改动即失效。应用可据此要求"必须 SPC"。 |
-| `chains/gochainkit` | `Adapter.PaymentIntent(a, tx, Display{Unit, Icon})` | 由账户 v3 交易生成 intent：签名字节 + 展示。只支持转账与跨片转账；合约部署/调用无法无歧义展示，直接拒绝。 |
+| `chains/gochainkit` | `Adapter.PaymentIntent(a, tx, Display{Unit, Icon, PayeeTail})` | 由账户 v3 交易生成 intent：签名字节 + 展示。只支持转账与跨片转账；合约部署/调用无法无歧义展示，直接拒绝。`PayeeTail` > 0 时工具行前置收款地址末尾 N 个十六进制字符（`to …9b4d7a51 · GoChainKit shard …`），默认 0 不加；`payeeName` 始终是完整地址。 |
 
 ## 服务端校验（对应规范 §9.1）
 
@@ -48,8 +49,9 @@
 
 | 字段 | 页面展示 | SPC 请求字段 | 原生弹窗实际可见 | 签名绑定 |
 |---|---|---|---|---|
-| 收款地址（完整 64 位 hex，无昵称） | ✅ | `payeeName` | 尾部截断 | ✅ |
-| 金额（最小单位整数，不缩放） | ✅ | `total.value` | 11.00，大数待测 | ✅ |
+| 收款地址（完整 64 位 hex，无昵称） | ✅（批准前醒目展示，16 字符分组） | `payeeName` | 尾部截断（只见前缀） | ✅ |
+| 收款地址尾号（可选辅助） | ✅ | `instrument.displayName` 前缀 | 待实测 | ✅（作为展示字段） |
+| 金额（最小单位整数，不缩放） | ✅ | `total.value` | 11.00；2^53±1 待实测 | ✅ |
 | 单位 `GCK` | ✅ | `total.currency` | GCK | ✅ |
 | 手续费 | ✅ | `instrument.displayName` | fee 3 GCK | ✅ |
 | 源分片 → 目的分片 | ✅ | `instrument.displayName` | shard 0 → shard 1 | ✅ |
@@ -64,6 +66,46 @@
 - 收款方只用完整地址，不用未核实的昵称。
 - 合约部署/调用的代码、输入和 gas 无法用付款字段无歧义表达，`PaymentIntent` 直接拒绝，不进入 SPC。
 - 真机若发现地址被截断、金额失真或工具行被截断，结论改为"该平台无法无歧义显示"，在兼容表中标为限制，不能宣称完成可信确认。
+
+## 收款地址截断与尾号辅助
+
+现象：macOS Chrome 159 的 SPC 弹窗中，收款方行只显示 `b0b0…` 前缀（截图 2026-12-15 11:14:55 上海时间，nonce 9）。所以**原生弹窗不能单独确认完整地址**。
+
+处理：
+
+1. **签名绑定不变**：`payeeName` 仍是完整 64 位地址，challenge、clientData 逐字比对、Guard 都按完整地址校验。不用短地址或昵称替换 `payeeName`。
+2. **页面批准前展示**：演练页 SPC 流程先在页面渲染红框，按 16 字符分组展示完整地址（末组高亮），并提示“不能单靠原生弹窗确认完整地址”。推荐两步操作：「① 准备 SPC 交易」先展示，核对后再点「② 调起原生弹窗批准」。这样核对时弹窗还没有遮住页面，第二次点击也提供新的用户手势。
+3. **工具行尾号（评估，可选）**：`Display.PayeeTail = N` 在工具行**前部**加 `to …<末 N 位>`。放在前部是因为截断通常发生在行尾，这样被省略的是 nonce，而不是尾号。演练页默认 8 位，可选 16 位或关闭（对照）。
+
+尾号可行性结论（模拟 + 推理，未经真机证实）：
+
+| 项 | 结论 |
+|---|---|
+| 协议 | 只改展示字段，不改链协议、签名域和默认资产单位。尾号进入 challenge 与 clientData 比对，页面改动尾号会被 403 拒绝。 |
+| 安全价值 | 只是**第二处核对点**。地址前缀（收款方行）加尾号（工具行）比只看前缀更难伪造，但两者都可以靠算力碰撞：8 位十六进制约 2^32 次尝试，16 位约 2^64 次。因此只能作为辅助，页面上的完整地址核对仍不可省略，也不能宣称弹窗已完成完整地址确认。 |
+| 风险 | 工具行变长后可能被截断。nonce 9 截图中，约 50 字符的工具行完整可见；加上 `to …xxxxxxxx · `（15 字符）以后是否仍完整，**待真机确认**。若尾号本身被截断，就关闭该选项，记录为限制。 |
+| 库默认 | `PayeeTail` 默认 0（不改变现有展示）。是否在应用中默认开启，等真机复核后再定。 |
+
+## 金额精度：三种来源
+
+演练页每次批准后列出三行，不混用：
+
+| 来源 | 取自 | 能证明什么 |
+|---|---|---|
+| 规范原值 | 服务端保存的交易（`canonical`，十进制字符串） | 实际签名的金额与收款方 |
+| 签名回传值 | 已验签的 `clientDataJSON.payment`（`signedClientData`） | 浏览器**声称**展示的字段；与请求逐字相等（否则 403）。**不是可见性证据**：截断的收款方行回传的仍是完整地址 |
+| 人工观察值 | Rock 在真机弹窗上照抄后，填入演练页“原生弹窗实测记录” | 唯一能证明弹窗实际显示内容的来源。模拟/headless 不填 |
+
+修复：此前页面上的交易表把金额作为 JSON 数字下发，浏览器解析 2^53+1 时会显示成 `…992`。签名、SPC 字段和节点均不受影响，只影响页面展示。现在 `amount`、`fee`、`nonce` 都以字符串下发，并用 2^53−1、2^53、2^53+1、2^64−6 覆盖。
+
+## 失败阶段记录
+
+SPC 失败时，日志记录失败阶段、错误名和原始消息，不记录断言和凭据。阶段包括：`能力检测`、`服务端 authorize/begin`、`canMakePayment`、`PaymentRequest.show（原生弹窗与随后的系统身份验证）`、`服务端 authorize/finish 校验`。注册分三步记录：已申请 payment 扩展、浏览器返回成功（附扩展输出键名）、服务端登记。凭据表另外标出该凭据是否已完成 payment.get。
+
+错误不推断为用户意图：
+
+- `NotAllowedError` 可能对应无匹配凭据、凭据提供方（如 1Password）未处理该请求、系统身份验证未出现或未完成、超时等多种情况，页面明确写“不能据此认定用户拒绝”。
+- `AbortError` 只有在消息为 `User closed the Payment Request UI.` 时才写“弹窗被关闭”。模拟中发现：认证器里没有该凭据时，Chrome 159 返回的是 **AbortError**（消息为 WebAuthn 的 “timed out or was not allowed”），而不是 NotAllowedError。所以其余 AbortError 也写“不能认定为用户取消”。
 
 ## 兼容表
 
@@ -88,7 +130,8 @@
 | 退出 | `showOptOut` 下用户选择退出 → `OptOutError`（模拟 `autoOptOut` 得到）。 |
 | 其他错误 | 缺用户手势或 `payment` 权限策略 → `SecurityError`；图标加载失败 → `NotSupportedError`；非法币种代码 → `RangeError`。 |
 | clientData 实样（模拟） | `{"type":"payment.get","challenge":…,"origin":"http://localhost:8790","crossOrigin":false,"payment":{"rpId":"localhost","topOrigin":"http://localhost:8790","payeeName":"b0b0…b0","paymentEntitiesLogos":[],"total":{"value":"10","currency":"GCK"},"instrument":{"icon":"http://localhost:8790/spc-icon.png","displayName":"GoChainKit shard 0 → shard 1 · fee 3 GCK · nonce 1"},"browserBoundPublicKey":"pQEC…"}}` |
-| 大金额 | `9007199254740993`（2^53+1）在 clientData 中原样保留（模拟）；弹窗显示待实测。页面按字符串提交金额，避免 JS 数字丢精度。 |
+| 大金额 | 2^53−1、2^53、2^53+1、2^64−6 在请求、clientData、页面展示中均原样保留（模拟）；弹窗显示待实测。页面按字符串提交和接收金额，避免 JS 数字丢精度。 |
+| 凭据缺失 | 服务端有凭据，认证器里没有时，Chrome 159 在 `show()` 阶段返回 `AbortError`（模拟，消息 “The operation either timed out or was not allowed”）。 |
 
 ## 自动化测试
 
@@ -101,7 +144,7 @@
 
 ### 模拟结果（Chrome 159）
 
-2026-12-15，macOS，Google Chrome 159.0.8154.59 headless，`scripts/spc-e2e.sh`（演示服务独立端口 8790，DevTools 9333）：
+2026-12-15，macOS，Google Chrome 159.0.8154.59 headless，`scripts/spc-e2e.sh`。第一次运行（PR #8）使用演示服务独立端口 8790、DevTools 9333，结果如下：
 
 ```
 PASS  capabilities                         spcAvailability = available, platformAuthenticator = true
@@ -121,7 +164,17 @@ PASS  ordinary WebAuthn (control)          spc=false, nodeAccepted=true
 all passed
 ```
 
-模拟不能证明的：弹窗渲染（headless 没有界面）、真实生物识别、真实设备上的凭据存储。
+G4b 跟进（`PORT=8792 DEVTOOLS=9335`，21/21 通过）新增：
+
+```
+PASS  amount 9007199254740991 / …992 / …993 / 18446744073709551610   非重复地址 + 尾号 8：页面、canonical、signedClientData 数字一致；红框截断提示存在
+PASS  prepare, then confirm (two clicks)   ①准备后页面已显示完整地址，②再调起弹窗
+PASS  payee tail off (control)             工具行无 "to …"
+PASS  user cancels (stage)                 PaymentRequest.show… | AbortError: 浏览器报告支付弹窗被关闭 | User closed the Payment Request UI.
+PASS  credential missing (stage)           PaymentRequest.show… | AbortError: …不能认定为用户取消 | The operation either timed out or was not allowed…
+```
+
+模拟不能证明的：弹窗渲染（headless 没有界面）、真实生物识别、真实设备上的凭据存储。模拟结果不能作为原生可见性证据。
 
 ## 真机演练（Rock）
 
@@ -167,6 +220,26 @@ WalletKit commit：
 ```
 
 实测结果填回本文"兼容表"的"实测"列与"可见性分级"的"原生弹窗实际可见"列。任何一项不能无歧义显示时，在该平台标注限制。
+
+## 真机复核（G4b）
+
+由 Rock 操作。使用新的独立端口 8792，不影响 8787、8788、8789、8791：
+
+```sh
+cd ~/code/WalletKit-spc2/examples/passkey   # 或合并后的仓库
+go run . -addr localhost:8792 -origin http://localhost:8792
+```
+
+macOS Chrome 打开 http://localhost:8792，使用 Chrome 内置凭据：先注册支付凭据，再做下面 4 次 SPC。每次都先点 ①，在红框核对完整地址，再点 ②，并对弹窗截图。
+
+| # | 地址 | 金额 | 尾号 | 记录 |
+|---|---|---|---|---|
+| A | 「填入非重复地址」 | 10 | 8 位 | 收款方行显示到哪一位；工具行是否完整显示 `to …9b4d7a51 · … · nonce N` |
+| B | 非重复地址 | 2^53+1 | 8 位 | 弹窗金额是否为 9007199254740993（不能是 …992、科学计数或带误导的小数） |
+| C | 非重复地址 | 2^53−1 | 关 | 对照：没有尾号时工具行的显示；金额 9007199254740991 |
+| D | 非重复地址 | 2^64−6 | 16 位 | 超长金额与 16 位尾号是否被截断 |
+
+每次都把弹窗中的收款方、金额、单位、工具行原样照抄到“原生弹窗实测记录”，点“记录到日志”。日志会把人工观察值和规范原值、签名回传值并排列出，然后复制日志。失败时把整行“失败阶段=…”贴回，不要附断言。
 
 ## 不在范围
 

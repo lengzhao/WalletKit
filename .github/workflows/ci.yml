@@ -22,6 +22,29 @@ jobs:
           go vet ./...
           go test -race -count=1 -v ./...
 
+  # Browser regression for examples/passkey/index.html in real headless Chrome
+  # (virtual authenticator, SPC auto-accept/cancel). SPC is unavailable on
+  # Linux; macOS runners ship Google Chrome.
+  spc-chrome:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: stable
+          cache: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - shell: bash
+        run: scripts/spc-e2e.sh 2>&1 | tee "$RUNNER_TEMP/spc-e2e.log"
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: spc-chrome-e2e-log
+          path: ${{ runner.temp }}/spc-e2e.log
+          if-no-files-found: ignore
+
   # chains/gochainkit is a nested module: the root ./... does not include it.
   gochainkit:
     runs-on: ubuntu-latest
