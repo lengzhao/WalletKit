@@ -12,7 +12,7 @@ PORT=${PORT:-8790}
 DEVTOOLS=${DEVTOOLS:-9333}
 CHROME=${CHROME:-"/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"}
 work=$(mktemp -d)
-trap 'kill ${demo:-} ${chrome:-} 2>/dev/null || true; rm -rf "$work"' EXIT
+trap 'kill ${demo:-} ${chrome:-} 2>/dev/null || true; wait || true; rm -rf "$work"' EXIT
 (cd "$root/examples/passkey" && go build -o "$work/demo" .)
 "$work/demo" -addr "localhost:$PORT" -origin "http://localhost:$PORT" >"$work/demo.log" 2>&1 &
 demo=$!
