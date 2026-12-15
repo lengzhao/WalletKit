@@ -48,7 +48,14 @@ WebAuthn 认证器签的是 `authenticatorData || SHA-256(clientDataJSON)`，算
 | 同一授权多 Guard / 并发 / 复制后重复签名 | Store grant 记录原子消费 | `TestGuardConcurrentSingleUse`、`TestGuardRequiresIssuedAuthorization` |
 | 授权后签另一笔交易 | Guard 校验载荷哈希、单次使用 | `TestAuthorizeThenSign` |
 
+| 页面展示与交易不符（SPC） | 展示字段进 challenge，`clientDataJSON.payment` 与重建的 intent 逐字比对 | `TestPaymentConfirmationRejections`、`TestSPCApprovesAccountV3Transfer` |
+| 用普通断言替代 SPC（降级） | SPC 仪式只接受 `payment.get`；普通仪式只接受 `webauthn.get` | `TestPaymentConfirmationRejections`、`scripts/spc-e2e.sh` |
+
+## SPC 原生确认
+
+普通 passkey 弹窗不显示交易明细。`BeginPaymentConfirmation` 改由浏览器原生对话框展示收款方、金额与支付工具，展示内容写入 `clientDataJSON` 并被签名，服务端逐字比对。challenge 在上式末尾追加展示字段（`spc/v1`、payeeName、payeeOrigin、currency、value、instrumentName、instrumentIcon，各带长度前缀）。`Authorization.SPC` 标记来源。详见 [spc.md](spc.md)。
+
 ## 不在保护范围内
 
-- 认证器 UI 不显示交易明细。用户看到的是应用页面，`summary` 绑定进 challenge，只能保证"服务端签的就是页面上展示的那笔"，不能防御已被攻破的前端。
+- 普通 WebAuthn 模式下认证器 UI 不显示交易明细。用户看到的是应用页面，`summary` 绑定进 challenge，只能保证"服务端签的就是页面上展示的那笔"，不能防御已被攻破的前端。SPC 模式把展示移到浏览器原生弹窗，但弹窗能否完整显示长地址与大金额尚待真机确认（见 spc.md）。
 - 所有 passkey 丢失后的账户恢复由应用自行实现（KYC、恢复码等），WalletKit 只提供"在调用方已认证用户时允许首个 passkey 注册"的入口。

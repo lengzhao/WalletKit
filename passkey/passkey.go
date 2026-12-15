@@ -29,6 +29,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"slices"
 	"time"
 
 	walletkit "github.com/lengzhao/WalletKit"
@@ -49,6 +50,10 @@ type Intent struct {
 	Account string
 	Payload []byte
 	Summary string
+	// Payment is what a Secure Payment Confirmation dialog shows. It is
+	// required by BeginPaymentConfirmation and, when set, bound into the
+	// challenge of either ceremony.
+	Payment *PaymentDisplay
 }
 
 // Authorization proves that a user approved one Intent with one credential.
@@ -64,7 +69,10 @@ type Authorization struct {
 	ChainID      string
 	Account      string
 	PayloadHash  [32]byte
-	ApprovedAt   time.Time
+	// SPC reports that the approval came from a Secure Payment Confirmation
+	// dialog whose displayed payee, total and instrument matched the intent.
+	SPC        bool
+	ApprovedAt time.Time
 
 	grant *grant
 }
@@ -79,7 +87,11 @@ const kindGrant = "grant"
 
 func (a *Authorization) digest() [32]byte {
 	h := sha256.New()
-	for _, f := range [][]byte{a.UserID, a.CredentialID, []byte(a.ChainID), []byte(a.Account), a.PayloadHash[:]} {
+	spc := []byte{0}
+	if a.SPC {
+		spc[0] = 1
+	}
+	for _, f := range [][]byte{a.UserID, a.CredentialID, []byte(a.ChainID), []byte(a.Account), a.PayloadHash[:], spc} {
 		h.Write(binary.BigEndian.AppendUint32(nil, uint32(len(f))))
 		h.Write(f)
 	}
@@ -201,6 +213,10 @@ func New(cfg Config, store Store) (*Service, error) {
 // consumed. With no active passkey approval is ignored and the caller must
 // already have authenticated the user (first enrollment or recovery).
 func (s *Service) BeginRegistration(ctx context.Context, userID []byte, approval *Authorization) (string, *protocol.CredentialCreation, error) {
+	return s.beginRegistration(ctx, userID, approval)
+}
+
+func (s *Service) beginRegistration(ctx context.Context, userID []byte, approval *Authorization, opts ...webauthn.RegistrationOption) (string, *protocol.CredentialCreation, error) {
 	user, err := s.store.User(ctx, userID)
 	if err != nil {
 		return "", nil, fmt.Errorf("passkey: load user: %w", err)
@@ -216,7 +232,7 @@ func (s *Service) BeginRegistration(ctx context.Context, userID []byte, approval
 	for i, c := range user.Credentials {
 		exclude[i] = c.Descriptor()
 	}
-	creation, session, err := s.wa.BeginRegistration(user, webauthn.WithExclusions(exclude))
+	creation, session, err := s.wa.BeginRegistration(user, append([]webauthn.RegistrationOption{webauthn.WithExclusions(exclude)}, opts...)...)
 	if err != nil {
 		return "", nil, fmt.Errorf("passkey: begin registration: %w", err)
 	}
@@ -337,12 +353,15 @@ func (s *Service) BeginAuthorization(ctx context.Context, user *User, intent Int
 }
 
 // FinishAuthorization verifies the assertion against the intent the server is
-// about to sign. The ceremony is consumed even when verification fails.
+// about to sign. The ceremony is consumed even when verification fails. For a
+// ceremony started with BeginPaymentConfirmation only an SPC assertion whose
+// client data repeats intent.Payment is accepted; for one started with
+// BeginAuthorization only an ordinary WebAuthn assertion is.
 func (s *Service) FinishAuthorization(ctx context.Context, ceremonyID string, intent Intent, response []byte) (*Authorization, error) {
 	if err := intent.validate(); err != nil {
 		return nil, err
 	}
-	p, err := s.take(ctx, ceremonyID, "authorize")
+	p, err := s.take(ctx, ceremonyID, "authorize", kindSPC)
 	if err != nil {
 		return nil, err
 	}
@@ -353,6 +372,15 @@ func (s *Service) FinishAuthorization(ctx context.Context, ceremonyID string, in
 	parsed, err := protocol.ParseCredentialRequestResponseBytes(response)
 	if err != nil {
 		return nil, fmt.Errorf("%w: %w", walletkit.ErrInvalidProof, err)
+	}
+	spc := p.Kind == kindSPC
+	if spc {
+		if err := intent.Payment.validate(); err != nil {
+			return nil, fmt.Errorf("%w: %w", walletkit.ErrUnauthorized, err)
+		}
+		if err := s.checkPayment(parsed, intent.Payment, s.wa.Config.RPOrigins); err != nil {
+			return nil, err
+		}
 	}
 	// Recompute rather than trust the stored challenge: a modified intent
 	// produces a different challenge and the client data no longer matches.
@@ -374,6 +402,7 @@ func (s *Service) FinishAuthorization(ctx context.Context, ceremonyID string, in
 		ChainID:      intent.ChainID,
 		Account:      intent.Account,
 		PayloadHash:  sha256.Sum256(intent.Payload),
+		SPC:          spc,
 		ApprovedAt:   s.now(),
 	}
 	sealed := auth.digest()
@@ -422,12 +451,12 @@ func (s *Service) put(ctx context.Context, p Pending) (string, error) {
 	return id, nil
 }
 
-func (s *Service) take(ctx context.Context, id, kind string) (Pending, error) {
+func (s *Service) take(ctx context.Context, id string, kinds ...string) (Pending, error) {
 	p, err := s.store.TakePending(ctx, id)
 	if err != nil {
 		return Pending{}, fmt.Errorf("%w: unknown or used ceremony: %w", walletkit.ErrUnauthorized, err)
 	}
-	if p.Kind != kind {
+	if !slices.Contains(kinds, p.Kind) {
 		return Pending{}, fmt.Errorf("%w: ceremony kind mismatch", walletkit.ErrUnauthorized)
 	}
 	if !s.now().Before(p.Expires) {
@@ -448,7 +477,11 @@ func (i Intent) validate() error {
 func bindChallenge(rpID string, userID []byte, i Intent, nonce []byte, expires time.Time) []byte {
 	payload := sha256.Sum256(i.Payload)
 	h := sha256.New()
-	for _, f := range [][]byte{[]byte(challengeDomain), []byte(rpID), userID, []byte(i.ChainID), []byte(i.Account), payload[:], []byte(i.Summary), nonce} {
+	fields := [][]byte{[]byte(challengeDomain), []byte(rpID), userID, []byte(i.ChainID), []byte(i.Account), payload[:], []byte(i.Summary), nonce}
+	if i.Payment != nil {
+		fields = append(fields, i.Payment.fields()...)
+	}
+	for _, f := range fields {
 		var n [4]byte
 		binary.BigEndian.PutUint32(n[:], uint32(len(f)))
 		h.Write(n[:])
