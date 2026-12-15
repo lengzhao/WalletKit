@@ -7,10 +7,10 @@ WalletKit 中短期首先服务 GoChainKit。其他链与外部钱包只保留�
 | # | 里程碑 | 主要交付 | 依赖 | 状态 |
 |---|---|---|---|---|
 | G1 | Passkey 授权修复（PR #1） | 授权以 Store 为准一次性消费（跨 Guard、并发、复制品）、过期拒绝；注册前提由 `Store.AddCredential` 原子校验（并发首次注册只成功一个，新增须有效批准者）；移植 #5 中独立的 Passkey 修复与回归测试 | — | 已合并（#1，e50b443） |
-| G2 | GoChainKit 账户 v3 集成（独立 PR，对准 main） | 独立 Go 模块 `chains/gochainkit`：复用 GoChainKit `model/account` 交易编码与签名域 `Domain{ShardChainID, "account/tx", "3"}`、`keystore/signer`；显式分片签名、按执行链报价、节点引擎验签、网关提交与回执核对；片号、费用、nonce 篡改拒绝；Passkey 作为可选授权层；见 [gochainkit.md](gochainkit.md) | G1 | PR 待审 |
+| G2 | GoChainKit 账户 v3 集成（独立 PR，对准 main） | 独立 Go 模块 `chains/gochainkit`：复用 GoChainKit `model/account` 交易编码与签名域 `Domain{ShardChainID, "account/tx", "3"}`、`keystore/signer`；显式分片签名、按执行链报价、节点引擎验签、网关提交与回执核对；片号、费用、nonce 篡改拒绝；Passkey 作为可选授权层；见 [gochainkit.md](gochainkit.md) | G1 | 已合并（#6，6609ab4） |
+| G3 | 跨片到账与终局查询 | `Gateway.Transfer` / `TransferOf`：单次查询 S6 `/v1/transfers`，绑定源片与交易 ID，拒绝与请求或逐跳证据不符的视图，原样展示原始状态与逐跳证据（处理块 / 快照）；跟踪器（阶段、撤销 / 重新到账）复用上游分片 07；见 [gochainkit.md](gochainkit.md#跨片到账与终局查询g3依赖-gochainkit-s6) | GoChainKit S6（#59），07 的跟踪器抽包 | 草稿 PR：模拟回归 + #59 接口预检；S6 合入后做多跳、重组的实网验收 |
 | G4 | SPC 原生交易确认（独立 PR） | `passkey` 支付凭据注册与 SPC 仪式（`payment.get` 与展示字段逐字校验、禁止普通断言替代）；`chains/gochainkit` `Adapter.PaymentIntent`；`examples/passkey` 改为独立模块，同页对比普通 WebAuthn 与 SPC；真 Chrome 模拟演练脚本；见 [spc.md](spc.md) | G1、G2 | 代码与模拟完成；macOS Chrome 真机通过，地址尾部截断 |
 | G4b | SPC 真机反馈跟进（独立 PR） | 页面批准前展示完整地址并提示原生弹窗截断；`Display.PayeeTail` 工具行尾号辅助（可选）；金额 2^53±1 对照，区分规范原值、签名回传值和人工观察值；失败阶段记录，不把 NotAllowedError/AbortError 认定为用户拒绝；见 [spc.md](spc.md#收款地址截断与尾号辅助) | G4 | 代码与模拟完成（21/21）；尾号与大金额原生显示待 Rock 真机复核 |
-| G3 | 跨片终局验证 | 按交易 ID 绑定规范块的逐跳状态（已包含 / 已到账 / 已终局）、重组撤销 | GoChainKit S6 | 单列跟踪，不阻塞 G1–G2 |
 
 ### 依赖方向
 
