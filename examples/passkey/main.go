@@ -34,6 +34,8 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"strconv"
+	"strings"
 	"sync"
 	"time"
 
@@ -71,6 +73,7 @@ type server struct {
 	mu       sync.Mutex
 	nonce    uint64
 	spcCreds map[string]bool     // credentials registered for SPC
+	spcUsed  map[string]bool     // credentials that completed a verified payment.get
 	pending  map[string]ceremony // authorization ceremony -> what it approves
 	approval *passkey.Authorization
 }
@@ -82,6 +85,7 @@ type ceremony struct {
 	purpose    string // "tx" | "add-passkey" | "revoke"
 	spc        bool
 	tx         gochainkit.Tx
+	payeeTail  int    // recipient tail repeated in the SPC instrument line
 	credential []byte // for "revoke"
 	created    time.Time
 }
@@ -160,7 +164,7 @@ func newServer(rpID, origin string) (http.Handler, error) {
 	s := &server{
 		svc: svc, store: store, origin: origin, p: p, engines: engines, signer: gochainkit.KeystoreSigner{S: gs},
 		account: acct, userID: []byte("demo-user"), icon: iconPNG(),
-		spcCreds: map[string]bool{}, pending: map[string]ceremony{},
+		spcCreds: map[string]bool{}, spcUsed: map[string]bool{}, pending: map[string]ceremony{},
 	}
 	store.PutUser(passkey.User{ID: s.userID, Name: "demo", DisplayName: "WalletKit demo user"})
 
@@ -239,16 +243,17 @@ func (s *server) user(ctx context.Context) *passkey.User {
 
 func (s *server) state(w http.ResponseWriter, r *http.Request) {
 	type cred struct {
-		ID        string `json:"id"`
-		SignCount uint32 `json:"signCount"`
-		Backup    bool   `json:"backupEligible"`
-		SPC       bool   `json:"spc"`
+		ID         string `json:"id"`
+		SignCount  uint32 `json:"signCount"`
+		Backup     bool   `json:"backupEligible"`
+		SPC        bool   `json:"spc"`        // registered with the payment extension
+		PaymentGet bool   `json:"paymentGet"` // completed a verified SPC (payment.get)
 	}
 	var creds []cred
 	s.mu.Lock()
 	for _, c := range s.user(r.Context()).Credentials {
 		id := base64.RawURLEncoding.EncodeToString(c.ID)
-		creds = append(creds, cred{id, c.Authenticator.SignCount, c.Flags.BackupEligible, s.spcCreds[id]})
+		creds = append(creds, cred{id, c.Authenticator.SignCount, c.Flags.BackupEligible, s.spcCreds[id], s.spcUsed[id]})
 	}
 	s.mu.Unlock()
 	reply(w, map[string]any{"account": s.account.Address, "chain": s.account.ChainID, "credentials": creds, "unit": unit,
@@ -301,8 +306,8 @@ func (s *server) registerFinish(w http.ResponseWriter, r *http.Request) {
 	reply(w, map[string]any{"registered": id})
 }
 
-func (s *server) display() gochainkit.Display {
-	return gochainkit.Display{Unit: unit, Icon: s.origin + "/spc-icon.png"}
+func (s *server) display(payeeTail int) gochainkit.Display {
+	return gochainkit.Display{Unit: unit, Icon: s.origin + "/spc-icon.png", PayeeTail: payeeTail}
 }
 
 // txRequest is the transfer the page asks for. Shard and DstShard are
@@ -313,6 +318,9 @@ type txRequest struct {
 	Amount uint64  `json:"amount"`
 	Shard  uint32  `json:"shard"`
 	Dst    *uint32 `json:"dst"`
+	// PayeeTail repeats the recipient's last characters in the SPC
+	// instrument line (0 = off); see gochainkit.Display.PayeeTail.
+	PayeeTail int `json:"payeeTail"`
 }
 
 func (s *server) buildTx(req txRequest) (gochainkit.Tx, error) {
@@ -359,6 +367,7 @@ func (s *server) authorizeBegin(w http.ResponseWriter, r *http.Request) {
 			fail(w, err)
 			return
 		}
+		c.payeeTail = req.PayeeTail
 	default:
 		fail(w, fmt.Errorf("unknown purpose %q", req.Purpose))
 		return
@@ -414,6 +423,8 @@ func (s *server) authorizeBegin(w http.ResponseWriter, r *http.Request) {
 
 // view is what the page shows before approval, with the values the SPC
 // dialog is asked to show natively; the rest is bound by the signature only.
+// Integers go out as decimal strings: the page's JSON.parse turns numbers
+// above 2^53 into the nearest double (2^53+1 would read …992).
 func (s *server) view(t gochainkit.Tx, intent passkey.Intent) map[string]any {
 	dst := *t.Shard
 	if t.DstShard != nil {
@@ -422,8 +433,8 @@ func (s *server) view(t gochainkit.Tx, intent passkey.Intent) map[string]any {
 	chain, _ := s.p.Chain(*t.Shard)
 	h := sha256.Sum256(intent.Payload)
 	return map[string]any{
-		"from": s.account.Address, "to": hex.EncodeToString(t.To[:]), "amount": t.Amount, "unit": unit,
-		"fee": t.Fee, "shard": *t.Shard, "dst": dst, "nonce": t.Nonce,
+		"from": s.account.Address, "to": hex.EncodeToString(t.To[:]), "amount": strconv.FormatUint(t.Amount, 10), "unit": unit,
+		"fee": strconv.FormatUint(t.Fee, 10), "shard": *t.Shard, "dst": dst, "nonce": strconv.FormatUint(t.Nonce, 10),
 		"chain": hex.EncodeToString([]byte(chain)), "payloadSHA256": hex.EncodeToString(h[:]),
 		"native": map[string]string{
 			"payeeName": intent.Payment.PayeeName, "total": intent.Payment.Value + " " + intent.Payment.Currency,
@@ -459,6 +470,11 @@ func (s *server) authorizeFinish(w http.ResponseWriter, r *http.Request) {
 		fail(w, err)
 		return
 	}
+	if auth.SPC {
+		s.mu.Lock()
+		s.spcUsed[base64.RawURLEncoding.EncodeToString(auth.CredentialID)] = true
+		s.mu.Unlock()
+	}
 	switch c.purpose {
 	case "revoke":
 		if err := s.svc.Revoke(r.Context(), s.userID, c.credential, auth); err != nil {
@@ -484,10 +500,50 @@ func (s *server) authorizeFinish(w http.ResponseWriter, r *http.Request) {
 		fail(w, fmt.Errorf("node rejected the signed transaction: %w", err))
 		return
 	}
-	reply(w, map[string]any{
+	out := map[string]any{
 		"signed": intent.Summary, "spc": auth.SPC, "credential": base64.RawURLEncoding.EncodeToString(auth.CredentialID),
 		"payloadSHA256": hex.EncodeToString(auth.PayloadHash[:]), "txID": signed.ID, "nodeAccepted": true,
-	})
+		// The canonical transaction the key signed, from the server's own
+		// state; never from the page or the browser.
+		"canonical": map[string]string{"to": hex.EncodeToString(c.tx.To[:]), "amount": strconv.FormatUint(c.tx.Amount, 10),
+			"unit": unit, "fee": strconv.FormatUint(c.tx.Fee, 10), "nonce": strconv.FormatUint(c.tx.Nonce, 10)},
+	}
+	if auth.SPC {
+		// What the browser reported it displayed, from the verified
+		// clientDataJSON. It equals the request byte for byte (verified
+		// above), but it is the browser's claim, not evidence of what was
+		// legible on screen: a truncated payee line reports the full
+		// address all the same.
+		out["signedClientData"] = signedPayment(body)
+	}
+	reply(w, out)
+}
+
+// signedPayment extracts the display fields from the "payment" member of a
+// verified SPC assertion's clientDataJSON. Credentials and signatures are not
+// returned.
+func signedPayment(body []byte) map[string]string {
+	var resp struct {
+		Response struct {
+			ClientDataJSON string `json:"clientDataJSON"`
+		} `json:"response"`
+	}
+	var cd struct {
+		Payment struct {
+			PayeeName  string                    `json:"payeeName"`
+			Total      passkey.PaymentAmount     `json:"total"`
+			Instrument passkey.PaymentInstrument `json:"instrument"`
+		} `json:"payment"`
+	}
+	if json.Unmarshal(body, &resp) != nil {
+		return nil
+	}
+	raw, err := base64.RawURLEncoding.DecodeString(strings.TrimRight(resp.Response.ClientDataJSON, "="))
+	if err != nil || json.Unmarshal(raw, &cd) != nil {
+		return nil
+	}
+	p := cd.Payment
+	return map[string]string{"payeeName": p.PayeeName, "amount": p.Total.Value, "unit": p.Total.Currency, "instrument": p.Instrument.DisplayName}
 }
 
 // intentFor rebuilds what c approves. With tamper the amount or recipient is
@@ -509,7 +565,7 @@ func (s *server) intentFor(c ceremony, tamper string) (passkey.Intent, error) {
 	default:
 		return passkey.Intent{}, fmt.Errorf("unknown tamper %q", tamper)
 	}
-	return gochainkit.Adapter{P: s.p}.PaymentIntent(s.account, tx, s.display())
+	return gochainkit.Adapter{P: s.p}.PaymentIntent(s.account, tx, s.display(c.payeeTail))
 }
 
 func reply(w http.ResponseWriter, v any) {

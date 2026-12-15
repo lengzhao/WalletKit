@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/base64"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -170,8 +171,8 @@ func TestSPCDrillOverHTTP(t *testing.T) {
 		Options  protocol.CredentialAssertion
 		TX       struct {
 			To     string
-			Amount uint64
-			Fee    uint64
+			Amount string // decimal string: JSON numbers lose digits in the page
+			Fee    string
 			Native map[string]string
 		}
 	}
@@ -200,18 +201,24 @@ func TestSPCDrillOverHTTP(t *testing.T) {
 		b.SPC.Instrument.DisplayName != "GoChainKit shard 1 → shard 0 · fee 5 GCK · nonce 1" || b.SPC.Instrument.Icon != origin+"/spc-icon.png" {
 		t.Fatalf("SPC request: %+v", b.SPC)
 	}
-	if b.TX.To != bob || b.TX.Native["payeeName"] != bob {
+	if b.TX.To != bob || b.TX.Native["payeeName"] != bob || b.TX.Amount != "9007199254740993" || b.TX.Fee != "5" {
 		t.Fatalf("page view: %+v", b.TX)
 	}
 	var ok struct {
-		SPC          bool
-		NodeAccepted bool
-		TxID         string
+		SPC              bool
+		NodeAccepted     bool
+		TxID             string
+		Canonical        map[string]string
+		SignedClientData map[string]string
 	}
 	resp := shown(b, nil)
 	call(finish(b, "0"), resp, 200, &ok)
 	if !ok.SPC || !ok.NodeAccepted || ok.TxID == "" {
 		t.Fatalf("signed: %+v", ok)
+	}
+	if c, s := ok.Canonical, ok.SignedClientData; c["to"] != bob || c["amount"] != "9007199254740993" || c["unit"] != "GCK" ||
+		s["payeeName"] != bob || s["amount"] != "9007199254740993" || s["unit"] != "GCK" || s["instrument"] != b.SPC.Instrument.DisplayName {
+		t.Fatalf("canonical %v / signed back %v", c, s)
 	}
 	call(finish(b, "0"), resp, 403, nil) // replay
 
@@ -225,18 +232,101 @@ func TestSPCDrillOverHTTP(t *testing.T) {
 	ch, _ := base64.RawURLEncoding.DecodeString(b.SPC.Challenge)
 	call(finish(b, "0"), phone.Assert("webauthn.get", ch, []byte("demo-user"), nil), 403, nil)
 
-	var st struct{ Credentials []struct{ SPC bool } }
+	var st struct {
+		Credentials []struct{ SPC, PaymentGet bool }
+	}
 	res, err := http.Get(srv.URL + "/api/state")
 	if err != nil {
 		t.Fatal(err)
 	}
 	json.NewDecoder(res.Body).Decode(&st)
 	res.Body.Close()
-	if len(st.Credentials) != 1 || !st.Credentials[0].SPC {
+	if len(st.Credentials) != 1 || !st.Credentials[0].SPC || !st.Credentials[0].PaymentGet {
 		t.Fatalf("state: %+v", st)
 	}
 	res, err = http.Get(srv.URL + "/spc-icon.png")
 	if err != nil || res.StatusCode != 200 || res.Header.Get("Content-Type") != "image/png" {
 		t.Fatalf("icon: %v %v", err, res)
+	}
+}
+
+// TestSPCAmountsAndPayeeTail checks the precision boundary amounts and the
+// recipient tail in the instrument line over HTTP: the page view, the SPC
+// request and the signed-back client data carry the exact digits, and the
+// payee line keeps the full address.
+func TestSPCAmountsAndPayeeTail(t *testing.T) {
+	const origin = "http://localhost:8080"
+	const distinct = "3f9c2a7e5b1d48c06e2f917a4bd3c5e80a6f1b2c9d7e43a5f0816c2e9b4d7a51"
+	h, err := newServer("localhost", origin)
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv := httptest.NewServer(h)
+	defer srv.Close()
+	post := func(path, body string, out any) int {
+		t.Helper()
+		res, err := http.Post(srv.URL+path, "application/json", strings.NewReader(body))
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer res.Body.Close()
+		if out != nil {
+			json.NewDecoder(res.Body).Decode(out)
+		}
+		return res.StatusCode
+	}
+	phone := virtualauthn.New("localhost", origin)
+	var reg struct {
+		Ceremony string
+		Options  protocol.CredentialCreation
+	}
+	post("/api/register/begin", `{"spc":true}`, &reg)
+	if code := post("/api/register/finish?spc=1&ceremony="+url.QueryEscape(reg.Ceremony), string(phone.Create(&reg.Options)), nil); code != 200 {
+		t.Fatalf("register: %d", code)
+	}
+	for _, c := range []struct {
+		amount, instrument string
+		tail               int
+	}{
+		{"9007199254740991", "to …9b4d7a51 · GoChainKit shard 0 → shard 1 · fee 3 GCK · nonce 1", 8},
+		{"9007199254740992", "to …0816c2e9b4d7a51 · GoChainKit shard 0 → shard 1 · fee 3 GCK · nonce 2", 15},
+		{"9007199254740993", "GoChainKit shard 0 → shard 1 · fee 3 GCK · nonce 3", 0},
+		{"18446744073709551612", "to …9b4d7a51 · GoChainKit shard 0 → shard 1 · fee 3 GCK · nonce 4", 8},
+	} {
+		var b struct {
+			Ceremony string
+			SPC      passkey.PaymentRequest
+			TX       struct {
+				To, Amount string
+				Native     map[string]string
+			}
+		}
+		body := fmt.Sprintf(`{"purpose":"tx","mode":"spc","to":"%s","amount":%s,"shard":0,"dst":1,"payeeTail":%d}`, distinct, c.amount, c.tail)
+		if code := post("/api/authorize/begin", body, &b); code != 200 {
+			t.Fatalf("begin %s: %d", c.amount, code)
+		}
+		if b.TX.Amount != c.amount || b.TX.To != distinct || b.SPC.PayeeName != distinct || b.SPC.Total.Value != c.amount ||
+			b.SPC.Instrument.DisplayName != c.instrument || b.TX.Native["instrument"] != c.instrument {
+			t.Fatalf("amount %s tail %d: view %+v request %+v", c.amount, c.tail, b.TX, b.SPC)
+		}
+		ch, _ := base64.RawURLEncoding.DecodeString(b.SPC.Challenge)
+		p := map[string]any{"rpId": b.SPC.RPID, "topOrigin": origin, "payeeName": b.SPC.PayeeName,
+			"total":      map[string]any{"currency": b.SPC.Total.Currency, "value": b.SPC.Total.Value},
+			"instrument": map[string]any{"displayName": b.SPC.Instrument.DisplayName, "icon": b.SPC.Instrument.Icon}}
+		var ok struct {
+			SPC, NodeAccepted bool
+			Canonical         map[string]string
+			SignedClientData  map[string]string
+		}
+		code := post("/api/authorize/finish?ceremony="+url.QueryEscape(b.Ceremony), string(phone.Assert("payment.get", ch, []byte("demo-user"), map[string]any{"payment": p})), &ok)
+		if code != 200 || !ok.SPC || !ok.NodeAccepted || ok.Canonical["amount"] != c.amount || ok.SignedClientData["amount"] != c.amount ||
+			ok.SignedClientData["payeeName"] != distinct || ok.SignedClientData["instrument"] != c.instrument {
+			t.Fatalf("finish %s: %d %+v", c.amount, code, ok)
+		}
+	}
+	// The tail length is bounded; an address of 64 hex characters has no
+	// 65-character tail.
+	if code := post("/api/authorize/begin", `{"purpose":"tx","mode":"spc","to":"`+distinct+`","amount":1,"shard":0,"dst":1,"payeeTail":65}`, nil); code != 400 {
+		t.Fatalf("payee tail 65: %d", code)
 	}
 }

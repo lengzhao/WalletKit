@@ -1,10 +1,12 @@
 package gochainkit_test
 
 import (
+	"bytes"
 	"context"
 	"encoding/base64"
 	"encoding/hex"
 	"errors"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -127,5 +129,93 @@ func TestSPCApprovesAccountV3Transfer(t *testing.T) {
 	call := gochainkit.Tx{Kind: account.KindCall, Shard: account.ShardID(0), Nonce: 2, To: bob(), GasLimit: 10, Fee: 10}
 	if _, err := ad.PaymentIntent(a, call, display); err == nil {
 		t.Fatal("contract call accepted for SPC display")
+	}
+}
+
+// distinct is a recipient whose 64 hex characters do not repeat, so a
+// truncated payee line cannot be mistaken for the full address.
+const distinct = "3f9c2a7e5b1d48c06e2f917a4bd3c5e80a6f1b2c9d7e43a5f0816c2e9b4d7a51"
+
+// The instrument line can repeat the recipient's tail for dialogs that
+// truncate the payee line; the payee line and the signature keep the full
+// address, so an address that only shares the tail is still refused.
+func TestSPCPayeeTailAndAmounts(t *testing.T) {
+	n, a, signer := setup(t)
+	ctx := context.Background()
+	ad := gochainkit.Adapter{P: n.p}
+	to, err := gochainkit.ParseAddress(distinct)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tx := gochainkit.Tx{Kind: account.KindXTransfer, Shard: account.ShardID(0), DstShard: account.ShardID(1), Nonce: 4, To: to, Amount: 1 << 53, Fee: 3}
+	tail := display
+	tail.PayeeTail = 8
+	intent, err := ad.PaymentIntent(a, tx, tail)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if d := intent.Payment; d.PayeeName != distinct || d.InstrumentName != "to …9b4d7a51 · GoChainKit shard 0 → shard 1 · fee 3 GCK · nonce 4" {
+		t.Fatalf("display with tail: %+v", d)
+	}
+	for _, bad := range []int{-1, 65} {
+		tail.PayeeTail = bad
+		if _, err := ad.PaymentIntent(a, tx, tail); err == nil {
+			t.Fatalf("payee tail %d accepted", bad)
+		}
+	}
+	tail.PayeeTail = 64
+	if full, err := ad.PaymentIntent(a, tx, tail); err != nil || !strings.HasPrefix(full.Payment.InstrumentName, "to …"+distinct+" · ") {
+		t.Fatalf("payee tail 64: %v %+v", err, full.Payment)
+	}
+
+	// Amounts around 2^53 are shown exactly, as base-unit integers.
+	for _, amt := range []uint64{1<<53 - 1, 1 << 53, 1<<53 + 1, 1<<64 - 1 - 3} { // the largest amount that leaves room for the fee
+		x := tx
+		x.Amount = amt
+		in, err := ad.PaymentIntent(a, x, display)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if want := strconv.FormatUint(amt, 10); in.Payment.Value != want || !strings.Contains(in.Summary, "Send "+want+" GCK") {
+			t.Fatalf("amount %d shown as %q / %q", amt, in.Payment.Value, in.Summary)
+		}
+	}
+
+	// Approve the tailed display, then try to sign for an address that
+	// shares the 8-character tail: the guard refuses it.
+	store := passkey.NewMemStore()
+	svc, err := passkey.New(passkey.Config{RPID: rpID, RPDisplayName: "WalletKit", RPOrigins: []string{origin}}, store)
+	if err != nil {
+		t.Fatal(err)
+	}
+	user := []byte("user-1")
+	store.PutUser(passkey.User{ID: user, Name: "alice", DisplayName: "Alice"})
+	dev := virtualauthn.New(rpID, origin)
+	id, opts, err := svc.BeginPaymentRegistration(ctx, user, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := svc.FinishRegistration(ctx, id, dev.Create(opts)); err != nil {
+		t.Fatal(err)
+	}
+	u, _ := store.User(ctx, user)
+	cid, req, err := svc.BeginPaymentConfirmation(ctx, u, intent)
+	if err != nil {
+		t.Fatal(err)
+	}
+	auth, err := svc.FinishAuthorization(ctx, cid, intent, spcAssert(t, dev, req, user, nil))
+	if err != nil {
+		t.Fatal(err)
+	}
+	lookalike := tx
+	copy(lookalike.To[:], bytes.Repeat([]byte{0xee}, 28)) // same last 4 bytes = same 8 hex tail
+	if hex.EncodeToString(lookalike.To[:])[56:] != distinct[56:] {
+		t.Fatal("lookalike does not share the tail")
+	}
+	if _, err := gochainkit.Sign(ctx, n.p, a, lookalike, passkey.Guard[[]byte](signer, auth)); !errors.Is(err, walletkit.ErrUnauthorized) {
+		t.Fatalf("tail-only lookalike signed: %v", err)
+	}
+	if _, err := gochainkit.Sign(ctx, n.p, a, tx, passkey.Guard[[]byte](signer, auth)); err != nil {
+		t.Fatal(err)
 	}
 }

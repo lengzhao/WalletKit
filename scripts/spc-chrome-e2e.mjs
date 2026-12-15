@@ -29,7 +29,7 @@ await send("Page.enable");
 await send("Page.navigate", { url: pageURL });
 await sleep(1500);
 await send("WebAuthn.enable");
-await send("WebAuthn.addVirtualAuthenticator", { options: { protocol: "ctap2", ctap2Version: "ctap2_1", transport: "internal",
+const { authenticatorId } = await send("WebAuthn.addVirtualAuthenticator", { options: { protocol: "ctap2", ctap2Version: "ctap2_1", transport: "internal",
   hasResidentKey: true, hasUserVerification: true, isUserVerified: true, automaticPresenceSimulation: true } });
 
 let failed = 0;
@@ -60,13 +60,47 @@ await run("page changes displayed amount", "spc('0', { pageEdit: r => { r.total.
 await run("server changes amount after", "spc('amount')", "403");
 await run("server changes payee after", "spc('payee')", "403");
 await run("ordinary assertion as SPC", "spc('0', { plain: true })", "secure payment confirmation required");
-await run("amount 2^53+1", "($('amount').value = '9007199254740993', spc('0'))", "ok");
+// Precision and truncation aids: exact digits on the page, in the request and
+// in the signed-back client data; full non-repeating address with a tail in
+// the instrument line; a warning shown before the native dialog.
+const distinct = "3f9c2a7e5b1d48c06e2f917a4bd3c5e80a6f1b2c9d7e43a5f0816c2e9b4d7a51";
+for (const amt of ["9007199254740991", "9007199254740992", "9007199254740993", "18446744073709551610"]) {
+  const v = await run(`amount ${amt}`, `($('to').value = '${distinct}', $('payeeTail').value = '8', $('amount').value = '${amt}', spc('0'))
+    .then(out => ({ out, view: $('view').innerText, compare: $('compare').innerText }))`, "ok");
+  const o = v.ok;
+  const good = o && o.out.spc && o.out.canonical.amount === amt && o.out.signedClientData.amount === amt &&
+    o.out.signedClientData.payeeName === distinct && o.out.signedClientData.instrument.startsWith("to …9b4d7a51 · ") &&
+    o.view.includes(`${amt} GCK`) && o.view.includes("不能单靠原生弹窗确认完整地址") && o.compare.includes(amt);
+  if (!good) { failed++; console.log(`FAIL  amount ${amt}: digits, payee or warning missing`); }
+}
+const prep = await run("prepare, then confirm (two clicks)", "($('amount').value = '10', $('spcPrep').click(), new Promise(r => setTimeout(r, 800))).then(() => prepared && $('view').innerText.includes('3f9c2a7e5b1d48c0'))", "ok");
+if (prep.ok !== true) { failed++; console.log("FAIL  prepare did not show the full address before the dialog"); }
+const go = await run("confirm prepared", "confirmSpc((() => { const p = prepared; prepared = null; return p; })())", "ok");
+if (!go.ok?.spc) { failed++; console.log("FAIL  prepared confirmation not SPC"); }
+const tailOff = await run("payee tail off (control)", "($('payeeTail').value = '0', spc('0'))", "ok");
+if (tailOff.ok?.signedClientData?.instrument?.startsWith("to …")) { failed++; console.log("FAIL  tail not removed"); }
 await mode("autoReject");
-await run("user cancels", "spc('0')", "AbortError");
+const stageOf = (expr) => `${expr}.then(() => 'no error', e => e.stage + ' | ' + e.name + ': ' + errText(e) + ' | ' + e.message)`;
+const cancel = await run("user cancels (stage)", stageOf("spc('0')"), "ok");
+if (!/^PaymentRequest\.show.*AbortError.*弹窗被关闭/.test(cancel.ok)) { failed++; console.log("FAIL  cancel stage not recorded"); }
 await mode("autoOptOut");
 await run("user opts out", "spc('0')", "OptOutError");
 await mode("none");
 await run("ordinary WebAuthn (control)", "($('amount').value = '10', authorize(txBody('webauthn'), '0'))", "ok");
+// No matching credential: Chrome reports NotAllowedError; the page must name
+// the stage and must not call it a user refusal.
+await mode("autoAccept");
+// The server still lists the credential, so the page passes its checks and
+// reaches show(); the authenticator no longer holds it.
+await send("WebAuthn.clearCredentials", { authenticatorId });
+const noCred = await run("credential missing (stage)", stageOf("spc('0')"), "ok");
+console.log("      " + noCred.ok);
+{
+  const t = noCred.ok || "";
+  // Chrome 159 answers AbortError here (not NotAllowedError); either way the
+  // page must name the stage and must not call it a user decision.
+  if (!/^PaymentRequest\.show/.test(t) || !/不能(据此)?认定/.test(t)) { failed++; console.log("FAIL  failure stage/name wrong"); }
+}
 ws.close();
 console.log(failed ? `${failed} FAILED` : "all passed");
 process.exit(failed ? 1 : 0);
