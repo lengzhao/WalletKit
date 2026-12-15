@@ -100,6 +100,16 @@ for (const [field, edit] of [["amount", "$('amount').value = '11'"], ["to", `$('
     .then((r) => { if (!/没有可确认的已准备交易/.test(r.ok)) { failed++; console.log("FAIL  ② did not refuse"); } });
 }
 {
+  const edit = await run("change amount during canMakePayment", `(${setTx(distinct, 10)}, prepareSpc('0')).then(async p => {
+    const proto = PaymentRequest.prototype, original = proto.canMakePayment, show = proto.show;
+    proto.canMakePayment = async () => { $('amount').value = '11'; return true; };
+    proto.show = () => { throw new Error('stale dialog opened'); };
+    try { await confirmSpc(p); } catch (e) { return e.message; }
+    finally { proto.canMakePayment = original; proto.show = show; }
+  })`, "ok");
+  if (!/已被后来的操作取代/.test(edit.ok)) { failed++; console.log("FAIL  stale request after canMakePayment"); }
+}
+{
   // Another transaction (B) is shown after A was prepared: A can no longer be confirmed.
   const v = await run("prepare A, then one-step B, confirm A", `(${setTx(distinct, 10)}, prepareSpc('0')).then(async pA => {
     prepared = pA; $('amount').value = '13'; const outB = await spc('0'); $('amount').value = '10';

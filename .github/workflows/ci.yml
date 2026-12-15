@@ -36,7 +36,8 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 22
-      - run: scripts/spc-e2e.sh 2>&1 | tee "$RUNNER_TEMP/spc-e2e.log"
+      - shell: bash
+        run: scripts/spc-e2e.sh 2>&1 | tee "$RUNNER_TEMP/spc-e2e.log"
       - if: always()
         uses: actions/upload-artifact@v4
         with:

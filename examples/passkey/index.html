@@ -419,6 +419,9 @@ async function confirmSpc(p) {
       if (!(await at("canMakePayment", () => pr.canMakePayment()))) {
         const e = new Error("canMakePayment() = false（图标无法加载或环境不支持）。未签名，不降级。"); e.stage = "canMakePayment"; throw e;
       }
+      // The user may have edited the form or started another operation
+      // while the browser was checking payment support.
+      if (op !== o || txBody("spc") !== input) throw staleError(o);
       resp = await at("PaymentRequest.show（原生弹窗与随后的系统身份验证）", () => pr.show());
       cred = resp.details;
     }
