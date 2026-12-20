@@ -2,7 +2,7 @@ module github.com/lengzhao/WalletKit/chains/gochainkit
 
 go 1.26.1
 
-require github.com/lengzhao/WalletKit v0.0.0-20261214152021-e50b4439f22c
+require github.com/lengzhao/WalletKit v0.9.0
 
 require (
 	github.com/fxamacker/cbor/v2 v2.9.4 // indirect

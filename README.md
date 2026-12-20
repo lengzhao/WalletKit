@@ -32,9 +32,15 @@ proof, err := walletkit.Sign(ctx, adapter, account, tx, signer)
 
 [passkey](passkey/passkey.go) 把一笔交易的规范签名字节绑定进 WebAuthn challenge，验证断言后由 `passkey.Guard` 只放行那一笔签名。篡改、重放、错误来源、未验证用户、克隆认证器和已撤销凭据都会返回 `walletkit.ErrUnauthorized`。设计说明见 [docs/authorization.md](docs/authorization.md)。需要在浏览器原生弹窗中确认交易明细时，使用 Secure Payment Confirmation（`BeginPaymentConfirmation`），见 [docs/spc.md](docs/spc.md)。
 
-## 当前边界
+## 版本与边界
 
-开发中，目标是 v1.0.0。尚无真实链适配、持久化密钥库和外部钱包接入，请勿用于真实资产。工作分解与兼容范围见 [docs/](docs/README.md)。
+当前版本 v0.9.0（预发布），见 [CHANGELOG](CHANGELOG.md)。安装：
+
+```sh
+go get github.com/lengzhao/WalletKit@v0.9.0
+```
+
+本版本还没有 Bitcoin / EVM / Solana 适配、持久化加密密钥库和外部钱包接入，真机验收也未完成，请勿用于真实资产。这些留给 v1.0.0，详见[已知限制](docs/limitations.md)。API 与全部可运行示例见 [docs/api.md](docs/api.md)，升级与回滚见 [docs/upgrade.md](docs/upgrade.md)，其余文档见 [docs/](docs/README.md)。
 
 ## 许可证
 
