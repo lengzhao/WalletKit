@@ -15,6 +15,10 @@ jobs:
       - run: go vet ./...
       - run: go test -race ./...
       - run: go run ./examples/transfer
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: node --test examples/passkey/online-ui.test.cjs
       - name: WebAuthn and SPC HTTP drills
         working-directory: examples/passkey
         run: |
@@ -38,11 +42,20 @@ jobs:
           node-version: 22
       - shell: bash
         run: scripts/spc-e2e.sh 2>&1 | tee "$RUNNER_TEMP/spc-e2e.log"
+      - name: Localhost wallet with Chrome SPC and two real shards
+        shell: bash
+        run: DIR="$RUNNER_TEMP/localhost-wallet" BROWSER=1 scripts/localhost-wallet-e2e.sh
       - if: always()
         uses: actions/upload-artifact@v4
         with:
           name: spc-chrome-e2e-log
-          path: ${{ runner.temp }}/spc-e2e.log
+          path: |
+            ${{ runner.temp }}/spc-e2e.log
+            ${{ runner.temp }}/localhost-wallet/evidence.jsonl
+            ${{ runner.temp }}/localhost-wallet/test.log
+            ${{ runner.temp }}/localhost-wallet/browser/browser-evidence.jsonl
+            ${{ runner.temp }}/localhost-wallet/browser/chrome-version.txt
+            ${{ runner.temp }}/localhost-wallet/browser/wallet.log
           if-no-files-found: ignore
 
   # chains/gochainkit is a nested module: the root ./... does not include it.

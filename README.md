@@ -39,3 +39,7 @@ proof, err := walletkit.Sign(ctx, adapter, account, tx, signer)
 ## 许可证
 
 [MIT](LICENSE)
+
+## localhost 多分片钱包
+
+连接真实 GoChainKit 本地网关、切换分片并用 SPC 批准测试转账，见 [启动与联调指南](docs/localhost-wallet.md)。
