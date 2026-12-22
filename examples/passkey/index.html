@@ -21,9 +21,11 @@
 </head>
 <body>
 <h1>WalletKit passkey / SPC drill</h1>
-<p>GoChainKit 账户 v3 演练（内存中的 2 分片平台，无网络、无真实资金）。账户 <code id="acct">…</code>，平台 <code id="chain">…</code>。
+<p>GoChainKit 本地测试钱包。<b id="mode">正在连接…</b><br>网关 <code id="gateway">—</code><br>账户 <code id="acct">…</code>，平台 <code id="chain">…</code>。
 金额单位 <b>GCK</b> 为链上最小单位整数，不换算、不代表任何法币价值。所有步骤记录在下方日志，可复制进验收记录。</p>
 
+<p id="accountState" role="status">尚未查询分片账户</p>
+<button id="refreshAccount">刷新当前分片账户</button>
 <h2>0. 能力检测</h2>
 <button id="detect">检测浏览器 / 认证器 / SPC</button>
 <table id="caps"><tbody></tbody></table>
@@ -49,7 +51,7 @@
 <span class="muted">仅为截断弹窗提供第二处核对点；完整地址仍在收款方行和签名中，尾号可被刻意碰撞（8 位约 2^32 次尝试），不能替代完整核对。</span><br>
 <label>执行分片 <select id="shard"><option>0</option><option>1</option></select></label>
 <label>目的分片 <select id="dst"><option>0</option><option selected>1</option></select></label>
-<p class="muted">手续费按执行分片报价，nonce 由服务端分配。</p>
+<p class="muted">在线模式从执行分片查询 nonce 与手续费；准备后请核对执行链和分片。取消不会提交，提交超时须用交易 ID 查询。</p>
 
 <h3>A. 普通 WebAuthn（对照组：弹窗不显示交易）</h3>
 <button id="tx">批准并签名</button>
@@ -70,6 +72,13 @@
 <div id="view"></div>
 
 <div id="compare"></div>
+<h3>交易结果查询</h3>
+<label>操作编号（finish 响应丢失时恢复）<input id="operationID" class="addr"></label>
+<button id="recover">恢复提交结果</button><br>
+<label>交易 ID <input id="txID" class="addr" placeholder="提交后自动填入，也可粘贴 64 位交易 ID"></label><br>
+<label>交易执行分片 <select id="resultShard"><option>0</option><option>1</option></select></label>
+<button id="lookup">查询交易与回执</button>
+<pre id="txResult" role="status">尚无交易结果</pre>
 
 <h3>原生弹窗实测记录（真机人工观察，每次 SPC 后填写；模拟/headless 不填）</h3>
 <label>弹窗收款方（照抄，含省略号） <input id="obsPayee" size="70"></label><br>
@@ -131,9 +140,64 @@ function credentialJSON(c) {
   out.authenticatorAttachment = c.authenticatorAttachment || undefined;
   return out;
 }
-let state = null;
+let state = null, accountSeq = 0, lookupSeq = 0;
+async function refreshAccount() {
+  const seq = ++accountSeq, shard = $("shard").value;
+  $("accountState").textContent = `分片 ${shard}：查询中…`;
+  if (state?.mode !== "online") { $("accountState").textContent = "离线演练：没有节点余额和 nonce；签名不会广播。"; return; }
+  try {
+    const a = await api(`/api/account?shard=${encodeURIComponent(shard)}`);
+    if (seq !== accountSeq || shard !== $("shard").value) return;
+    if (String(a.shard) !== shard) throw new Error("响应分片与所选分片不一致");
+    $("accountState").textContent = `执行分片 ${shard} · 余额 ${a.balance} GCK · nonce ${a.nonce}`;
+  } catch(e) {
+    if (seq === accountSeq && shard === $("shard").value)
+      $("accountState").textContent = `分片 ${shard} 账户查询失败：${e.message}`;
+  }
+}
+function switchShard() {
+  beginOp("切换执行分片");
+  $("dst").value = $("shard").value;
+  ++lookupSeq;
+  $("txResult").textContent = "已切换分片。历史交易仍须按其原始执行分片查询。";
+  void refreshAccount();
+}
+async function lookupTransaction() {
+  const seq = ++lookupSeq, id = $("txID").value.trim(), shard = $("resultShard").value;
+  $("txResult").textContent = `分片 ${shard} · ${id}：查询中…`;
+  try {
+    if (!/^[0-9a-f]{64}$/i.test(id)) throw new Error("交易 ID 必须是 64 位十六进制");
+    const out = await api(`/api/transaction?id=${encodeURIComponent(id)}&shard=${encodeURIComponent(shard)}`);
+    if (seq === lookupSeq) $("txResult").textContent = JSON.stringify(out, null, 2);
+    return out;
+  } catch(e) {
+    if (seq === lookupSeq) $("txResult").textContent = `分片 ${shard} · ${id}：查询失败 ${e.message}`;
+    throw e;
+  }
+}
+function showSubmission(o, out) {
+  if (op !== o || !out?.txID) return;
+  $("txID").value = out.txID;
+  $("resultShard").value = String(out.shard);
+  $("txResult").textContent = JSON.stringify(out, null, 2);
+  if (out.submissionUnknown) log(`交易 ${out.txID}，执行分片 ${out.shard}：提交结果未知，请查询状态，勿直接重试。${out.submissionError}`, "err");
+}
+
 async function refresh() {
   state = await api("/api/state");
+  $("mode").textContent = state.mode === "online" ? "在线：localhost 测试节点（批准后提交）" : "离线演练（只验签，不广播）";
+  $("gateway").textContent = state.gateway || "无";
+  if (!$("shard").dataset.loaded) {
+    for (const id of ["shard", "dst", "resultShard"]) {
+      const options = state.shards.map(s => {const opt = document.createElement("option");opt.value=String(s.id);opt.textContent=`分片 ${s.id} · ${s.network}`;return opt;});
+      $(id).replaceChildren(...options);
+      $(id).value=String(state.shards[0].id);
+    }
+    $("shard").dataset.loaded="1";
+  }
+  for (const id of ["tx", "tamper", "replay"]) $(id).disabled = state.mode === "online";
+  $("lookup").disabled = state.mode !== "online";
+  void refreshAccount();
   $("acct").textContent = state.account; $("chain").textContent = state.chain;
   const tb = $("creds").querySelector("tbody"); tb.innerHTML = "";
   for (const c of state.credentials || []) {
@@ -148,6 +212,7 @@ async function refresh() {
 // a credential provider that does not handle SPC, verification not completed,
 // timeout), so it is never reported as a user refusal.
 function errText(e) {
+  if (e.submissionUnknown) return "提交结果未知，不能认定未签名或未提交。请按交易 ID 与执行分片查询，不要直接重试。";
   switch (e.name) {
     // Chrome 159 also returns AbortError when the authenticator lacks the
     // credential (simulated); only its "User closed" message means the
@@ -174,7 +239,7 @@ async function step(name, fn) {
     // Name and message only: assertions and credentials are never logged.
     log(`${name}: 失败阶段=${e.stage || "页面"}；${errText(e)} 原始错误 ${e.name}: ${e.message}`, "err");
   }
-  refresh();
+  refresh().catch(e => log(`状态刷新失败：${e.message}`, "err"));
 }
 
 // ---- capability detection ----
@@ -336,6 +401,7 @@ function authorize(body, tamper, name = "普通 WebAuthn 批准") {
     showView(b.tx, false);
     log(`请求 #${o.id} 在设备上批准（普通 WebAuthn 弹窗不显示以下内容）：${b.summary}`);
     const cred = await navigator.credentials.get(requestOptions(b.options));
+    if (op !== o) throw staleError(o);
     last = { ceremony: b.ceremony, body: JSON.stringify(credentialJSON(cred)) };
     const out = await api(`/api/authorize/finish?ceremony=${encodeURIComponent(b.ceremony)}&tamper=${tamper}`, last.body, true);
     showCompare(o, out);
@@ -425,21 +491,52 @@ async function confirmSpc(p) {
       resp = await at("PaymentRequest.show（原生弹窗与随后的系统身份验证）", () => pr.show());
       cred = resp.details;
     }
+    // A native prompt can outlive a shard switch or input edit.
+    if (op !== o || txBody("spc") !== input) {
+      if (resp) await resp.complete("fail");
+      throw staleError(o);
+    }
     const body = JSON.stringify(credentialJSON(cred));
     lastSpc = { ceremony: b.ceremony, body };
+    $("operationID").value=b.ceremony;
     try {
       const out = await at("服务端 authorize/finish 校验", () => api(`/api/authorize/finish?ceremony=${encodeURIComponent(b.ceremony)}&tamper=${tamper}`, body, true));
-      if (resp) await resp.complete("success");
+      // The transaction result is authoritative even when browser UI cleanup
+      // fails. Preserve it before calling complete(), which can reject.
+      showSubmission(o, out);
       showCompare(o, out);
+      await completePayment(resp, out.submissionUnknown ? "unknown" : "success");
       return out;
     } catch (e) {
-      if (resp) await resp.complete("fail");
+      if (state?.mode === "online") {
+        e.submissionUnknown = true;
+        try {
+          const recovered = await api(`/api/operation?ceremony=${encodeURIComponent(b.ceremony)}`);
+          showSubmission(o, recovered);
+        } catch (recoverError) {
+          log(`操作 ${b.ceremony} 结果恢复失败：${recoverError.message}；请保留操作编号稍后恢复，勿直接重试。`, "err");
+        }
+      }
+      await completePayment(resp, "fail");
       throw e;
     }
   });
 }
+async function completePayment(resp, status) {
+  if (!resp) return;
+  try { await resp.complete(status); }
+  catch(e) { log(`浏览器支付界面结束失败：${e.message}；不改变已返回的交易提交结果。`, "err"); }
+}
 async function spc(tamper, opts) { return confirmSpc(await prepareSpc(tamper, opts)); }
 
+$("shard").addEventListener("change", switchShard);
+$("refreshAccount").onclick = () => refreshAccount();
+$("recover").onclick = () => step("恢复提交结果", async () => {
+  const out=await api(`/api/operation?ceremony=${encodeURIComponent($("operationID").value.trim())}`);
+  showSubmission(op,out);return out;
+});
+$("lookup").onclick = () => step("查询交易", lookupTransaction);
+for (const id of ["txID", "resultShard"]) $(id).addEventListener("input", () => { ++lookupSeq; $("txResult").textContent="查询条件已变更，请重新查询"; });
 $("reg").onclick = () => step("注册普通 passkey", () => register(false));
 $("regSpc").onclick = () => step("注册支付凭据（SPC）", () => register(true));
 $("addApprove").onclick = () => step("批准添加备用 passkey", () => authorize({ purpose: "add-passkey" }, "0", "批准添加备用 passkey"));
@@ -498,7 +595,7 @@ $("record").onclick = () => {
     备注: $("seeNote").value, ua: navigator.userAgent })}`);
 };
 log(`origin ${location.origin}, ${navigator.userAgent}`);
-refresh();
+refresh().catch(e => log(`状态读取失败：${e.message}`, "err"));
 </script>
 </body>
 </html>
