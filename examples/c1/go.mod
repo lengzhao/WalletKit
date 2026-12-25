@@ -4,7 +4,7 @@ go 1.26.1
 
 replace github.com/lengzhao/WalletKit => ../..
 
-replace github.com/lengzhao/GoChainKit => ../../../gck
+replace github.com/lengzhao/GoChainKit => ../../../GoChainKit
 
 require (
 	github.com/go-webauthn/webauthn v0.18.2

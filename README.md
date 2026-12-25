@@ -43,3 +43,7 @@ proof, err := walletkit.Sign(ctx, adapter, account, tx, signer)
 ## localhost 多分片钱包
 
 连接真实 GoChainKit 本地网关、切换分片并用 SPC 批准测试转账，见 [启动与联调指南](docs/localhost-wallet.md)。
+
+## 本地 C1 根片测试网
+
+使用同一网关运行 [WebAuthn/SPC 钱包与水龙头](examples/c1/) 和 [MetaMask Flask Snap](examples/snap/)。仅使用本地测试币。

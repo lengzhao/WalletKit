@@ -1,13 +1,13 @@
 # C1 本地测试钱包
 
-WalletKit 03d27c4，Atlas vault 97f3012，GoChainKit 0d912c2，Forge 脚本 3fe17ec。Go 1.26.1+，Node 22。仅限本机测试资产。模块通过 ../../../gck 引用 WalletKit 同级 GoChainKit 目录，当前交付目录已配置。另行克隆时在本目录执行 go mod edit -replace github.com/lengzhao/GoChainKit=/absolute/path/to/GoChainKit。
+需要 Go 1.26.1+ 和 Node 22。将 GoChainKit 和 WalletKit 克隆到同一父目录，按 GoChainKit/deploy/c1/README.md 启动根片。仅限本机测试资产。
 
 ## 共用 Forge 网关
 
-在本目录执行，C1_SCRIPT 指向**正在运行的网络**的脚本。与 Probe 共用时只检查网关，启动和停止由网络持有人负责。独立新环境由持有人先执行 bash "$C1_SCRIPT" init 和 bash "$C1_SCRIPT" start。
+在本目录执行，C1_SCRIPT 指向**正在运行的网络**的脚本。与其他用户共用时只检查网关，启动和停止由网络持有人负责。独立新环境由持有人先执行 bash "$C1_SCRIPT" init 和 bash "$C1_SCRIPT" start。
 
 ```sh
-export C1_SCRIPT="$HOME/.agentdock/taskloom/agents/agent-ed9e7747ca21/c1/scripts/c1-local.sh"
+export C1_SCRIPT="$PWD/../../../GoChainKit/scripts/c1-local.sh"
 curl -fsS http://127.0.0.1:31880/v1/shards
 go run .
 ```
