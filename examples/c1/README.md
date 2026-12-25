@@ -13,3 +13,5 @@ C1_SCRIPT=/native/scripts/c1-local.sh go run .
 3. 地址由 ES256 未压缩公钥派生。PrepareSPC 生成交易挑战和展示字段。服务核对凭据 ID，Finish 将原始认证数据、客户端数据和 DER 签名封入交易，节点验证。普通登录不能代替支付。
 
 离线执行 go test -count=1 -v . 和 go vet ./...。TestWeb 使用 Node 22、临时回环端口、模拟 DOM 和虚拟认证器。显式设置 C1_LIVE=1 运行 TestFlow 或 C1_WEB=1 运行 TestWeb 会使用真实网关和水龙头，需串行并遵守限流。真机 SPC 需另验。
+
+本地统一入口 http://localhost:18715/#explorer/ 内嵌 localhost:18717 只读浏览器。可分享 #explorer/tx/{id}，切换导航保留钱包页面。

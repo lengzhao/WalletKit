@@ -297,7 +297,7 @@ func newServer() *server {
 }
 func (s *server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
-	w.Header().Set("Content-Security-Policy", "default-src 'self'; style-src 'self' 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'")
+	w.Header().Set("Content-Security-Policy", "default-src 'self'; style-src 'self' 'unsafe-inline'; frame-src http://localhost:18717; frame-ancestors 'none'; base-uri 'none'")
 	if r.Host != "localhost:18715" {
 		http.Error(w, "host", 421)
 		return

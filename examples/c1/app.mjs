@@ -90,6 +90,7 @@ for(const id of ['create','restore'])action(id,async()=>{
   }
   token=user.token
   show('address',user.address)
+  if(browser)$('historyLink').href='#explorer/address/'+user.address
   $('entry').hidden=true
   $('home').hidden=false
   const balance=await refresh().catch(()=>null)
@@ -193,6 +194,10 @@ async function lookup(id,auto=false){
   const v=++version
   if(!/^[0-9a-f]{64}$/i.test(id))throw Error('请输入完整的 64 位交易 ID')
 
+  if(browser){
+    $('detailLink').href='#explorer/tx/'+id
+    $('detailLink').hidden=false
+  }
   for(let n=0;n<(auto?30:1);n++){
     if(auto)await new Promise(resolve=>setTimeout(resolve,2000))
     if(version!==v)return
@@ -218,6 +223,26 @@ async function lookup(id,auto=false){
 }
 if(browser){
   for(const t of ['send','fund','tx'])$(t+'Tab').onclick=()=>panel(t)
-  $('tx').oninput=()=>{version++;show('result','')}
+  $('tx').oninput=()=>{version++;$('detailLink').hidden=true;show('result','')}
   action('copy',async()=>{await navigator.clipboard.writeText($('address').textContent);return '已复制收款地址'})
+}
+
+// Only the public route crosses origins. Keep wallet state in this document.
+if(browser){
+  const origin='http://localhost:18717'
+  const frame=$('chain')
+  const valid=path=>typeof path==='string' && /^\/(?:tx\/[a-f0-9]{64}|address\/[a-f0-9]{64}|block\/[a-f0-9]+|search\?q=[^#]*)?$/i.test(path)
+  function route(){
+    const path=location.hash.startsWith('#explorer/')?location.hash.slice(9):''
+    frame.hidden=!valid(path)
+    $('wallet').hidden=!frame.hidden
+    if(!frame.hidden)frame.src=origin+path
+  }
+  window.addEventListener('message',event=>{
+    if(event.origin===origin && event.source===frame.contentWindow && !frame.hidden && valid(event.data)){
+      history.replaceState(null,'','#explorer'+event.data)
+    }
+  })
+  window.addEventListener('hashchange',route)
+  route()
 }

@@ -42,10 +42,11 @@ details{margin:14px 0}summary{cursor:pointer;font-size:14px;font-weight:600}
 #status:empty{display:none}#status.error{background:#fff0e6;color:#973b1b}
 footer{text-align:center;margin:22px auto}#network{display:block;font:12px monospace;color:#d5e6e2}
 @media(max-width:740px){#entry,#home{grid-template-columns:1fr}aside{min-height:0;padding:25px}aside svg{width:46%;opacity:.65}aside small{display:block;max-width:65%}h1{font-size:26px;margin:8px 0}.panel,#home aside{padding:24px}nav{gap:10px;font-size:13px}.brand{font-size:18px}main{margin-top:20px}.tabs{margin-bottom:20px}}
-</style>
+a{color:#006c78;font-weight:600;text-underline-offset:4px}</style>
 <header><div class="brand"><svg width="34" height="34" viewBox="0 0 32 32" aria-hidden="true"><rect width="32" height="32" rx="10" fill="#103b40"/><path fill="#ffbd86" d="M5 19 26 6 17 26 14 17Z"/><path fill="#fff" d="M5 19 26 6 14 17Z"/></svg> GCK Wallet</div>
-<nav><span class="tag">C1 本地测试网</span></nav></header>
-<main>
+<nav><a href="#wallet">钱包</a><a href="#explorer/">区块浏览器</a><span class="tag">C1 本地测试网</span></nav></header>
+<iframe hidden id="chain" title="区块浏览器" style="width:100%;height:calc(100dvh - 100px);border:0"></iframe>
+<main id="wallet">
 <div id="entry">
 <aside><div class="eyebrow">GCK &nbsp; / &nbsp; ROOT 01</div><h1>你的测试钱包</h1><small>在本机管理密钥，用设备验证确认转账。</small>
 <svg viewBox="0 0 440 318" aria-hidden="true">
@@ -69,7 +70,7 @@ footer{text-align:center;margin:22px auto}#network{display:block;font:12px monos
 <div id="home" hidden>
 <aside><div class="row"><span class="eyebrow">可用余额 · GCK</span><button id="refresh">刷新余额</button></div>
 <output id="balance">—</output><small>根片 1 · 测试基础单位</small><hr>
-我的收款地址<code id="address"></code><div class="row"><button id="copy">复制地址</button></div>
+我的收款地址<code id="address"></code><div class="row"><button id="copy">复制地址</button><a id="historyLink">地址记录</a></div>
 <hr><div class="row"><button id="lock">锁定钱包</button></div>
 <details><summary>链上信息</summary><output id="network"></output></details></aside>
 <div class="panel">
@@ -82,7 +83,7 @@ footer{text-align:center;margin:22px auto}#network{display:block;font:12px monos
 <div id="review" hidden><h2>核对转账</h2><div id="summary"></div><button class="primary" id="confirm" disabled>使用 SPC 确认支付</button><button id="cancel" disabled>返回修改</button></div>
 </div>
 <div id="fundBox" hidden><h2>领取测试币</h2><p>每次领取 10,000 GCK。同一地址每分钟可领一次，仅供本地测试。</p><button class="primary" id="fund">领取 10,000 GCK</button></div>
-<div id="txBox" hidden><h2>交易回执</h2><label>交易 ID<input id="tx" placeholder="粘贴交易 ID"></label><button id="receipt">查询状态</button><output id="result"></output></div>
+<div id="txBox" hidden><h2>交易回执</h2><label>交易 ID<input id="tx" placeholder="粘贴交易 ID"></label><button id="receipt">查询状态</button><output id="result"></output><a hidden id="detailLink">查看交易详情 ↗</a></div>
 </div></div>
 <output id="status" role="status"></output>
 <footer>仅限本地测试 · 请勿使用真实资产</footer>
