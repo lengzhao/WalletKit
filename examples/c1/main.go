@@ -33,7 +33,7 @@ import (
 	"github.com/lengzhao/WalletKit/passkey"
 )
 
-const origin = "http://localhost:18715"
+const origin = "http://localhost:18725"
 
 //go:embed index.html app.mjs
 var files embed.FS
@@ -224,8 +224,8 @@ func (s *server) call(ctx context.Context, op string, q request) (any, error) {
 		if e != nil || to == addr {
 			return nil, errors.New("invalid recipient")
 		}
-		amount, e := capasset.ParseAmount(q.Amount)
-		if e != nil || amount.IsZero() || amount.String() != q.Amount {
+		amount, e := capasset.ParseCoins(q.Amount)
+		if e != nil || amount.IsZero() {
 			return nil, errors.New("invalid amount")
 		}
 		platform, e := s.gw.Platform(ctx)
@@ -243,6 +243,9 @@ func (s *server) call(ctx context.Context, op string, q request) (any, error) {
 		pay, e := wallet.PrepareSPC(platform, 1, nonce, pub, to, amount)
 		if e != nil {
 			return nil, e
+		}
+		if pay.Currency != "GCK" || pay.Value != amount.Coins() {
+			return nil, errors.New("incompatible SPC display")
 		}
 		total, e := amount.Add(pay.Fee)
 		if e != nil || state.Balance.Less(total) {
@@ -270,7 +273,7 @@ func (s *server) fund(ctx context.Context, addr string) (any, error) {
 	s.next = now.Add(10 * time.Second)
 	s.claims[addr] = now.Add(time.Minute)
 	s.mu.Unlock()
-	out, e := exec.CommandContext(ctx, "bash", script, "wallet", "transfer", "--key", "account-000", "--shard", "1", "--to", addr, "--amount", "10000").Output()
+	out, e := exec.CommandContext(ctx, "bash", script, "wallet", "transfer", "--key", "account-000", "--shard", "1", "--to", addr, "--amount-gck", "10000").Output()
 	if e != nil {
 		return nil, fmt.Errorf("faucet CLI: %w", e)
 	}
@@ -292,13 +295,13 @@ func iconPNG() []byte {
 	return b.Bytes()
 }
 func newServer() *server {
-	url := "http://127.0.0.1:31890"
+	url := "http://127.0.0.1:31900"
 	return &server{gw: &gateway.Gateway{BaseURL: url, HTTP: &http.Client{Timeout: 8 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}}, requests: make(map[string]pending), claims: make(map[string]time.Time)}
 }
 func (s *server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
-	w.Header().Set("Content-Security-Policy", "default-src 'self'; style-src 'self' 'unsafe-inline'; frame-src http://localhost:18717; frame-ancestors 'none'; base-uri 'none'")
-	if r.Host != "localhost:18715" {
+	w.Header().Set("Content-Security-Policy", "default-src 'self'; style-src 'self' 'unsafe-inline'; frame-src http://localhost:18727; frame-ancestors 'none'; base-uri 'none'")
+	if r.Host != "localhost:18725" {
 		http.Error(w, "host", 421)
 		return
 	}
@@ -331,7 +334,7 @@ func (s *server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	json.NewEncoder(w).Encode(out)
 }
 func main() {
-	srv := http.Server{Addr: "127.0.0.1:18715", Handler: newServer(), ReadTimeout: 10 * time.Second, WriteTimeout: 20 * time.Second}
+	srv := http.Server{Addr: "127.0.0.1:18725", Handler: newServer(), ReadTimeout: 10 * time.Second, WriteTimeout: 20 * time.Second}
 	log.Print(origin)
 	log.Fatal(srv.ListenAndServe())
 }

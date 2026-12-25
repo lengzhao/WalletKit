@@ -10,7 +10,7 @@ let options,payment,aborted=true
 globalThis.fetch=async(path,init)=>{
   const body=JSON.parse(init.body)
   assert(!('password' in body || 'backup' in body))
-  const res=await send(base+path,{...init,headers:{...init.headers,Origin:'http://localhost:18715'}})
+  const res=await send(base+path,{...init,headers:{...init.headers,Origin:'http://localhost:18725'}})
   if(res.ok && ['/register','/login'].includes(path))options=(await res.clone().json()).options
   if(res.ok && path==='/prepare')payment=(await res.clone().json()).payment
   return res
@@ -38,7 +38,20 @@ globalThis.PaymentRequest=class {
 }
 let meta
 globalThis.localStorage={getItem:()=>meta,setItem:(_,v)=>{meta=v}}
-await import('./app.mjs')
+const {units,coins}=await import('./app.mjs')
+for(const [input,raw,display] of [
+  ['0.1','100000000000000000','0.1'],
+  ['1.2500','1250000000000000000','1.25'],
+  ['0.000000000000000001','1','0.000000000000000001'],
+  ['123.456789012345678901','123456789012345678901','123.456789012345678901'],
+  ['340282366920938463463.374607431768211455',String((1n<<128n)-1n),'340282366920938463463.374607431768211455']
+]){
+  assert.equal(String(units(input)),raw)
+  assert.equal(coins(raw),display)
+}
+for(const bad of ['0','0.00','-1','+1','1e2','.5','1.','1.0000000000000000000','340282366920938463463.374607431768211456']){
+  assert.throws(()=>units(bad))
+}
 async function click(id){
   await els[id].onclick()
   console.log(id,els.status.textContent)
@@ -61,16 +74,16 @@ async function settle(expected){
   }
   assert.fail('balance mismatch')
 }
-await settle(10000)
+await settle('10000')
 els.to.value=randomBytes(32).toString('hex')
-els.amount.value='123'
+els.amount.value='1.2500'
 await click('prepare')
 await click('confirm')
 assert.match(els.status.textContent,/已取消/)
 aborted=false
 await click('prepare')
 await click('confirm')
-await settle(9876)
+await settle('9998.749999999999999999')
 await click('receipt')
-assert.match(els.result.textContent,/success/)
+assert.match(els.result.textContent,/执行成功/)
 console.log('confirmed',els.tx.value)

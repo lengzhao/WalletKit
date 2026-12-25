@@ -91,6 +91,13 @@ func TestFlow(t *testing.T) {
 	}
 	user := request{Token: restored["token"].(string)}
 	reject("prepare", request{Token: user.Token, To: "bad", Amount: "1"})
+	other := capasset.Address{2}
+	recipient := hex.EncodeToString(other[:])
+	for _, amount := range []string{"0", "0.0", "-1", "1e2", "1.0000000000000000000", "340282366920938463463.374607431768211456"} {
+		if _, err := s.call(ctx, "prepare", request{Token: user.Token, To: recipient, Amount: amount}); err == nil || err.Error() != "invalid amount" {
+			t.Fatalf("%s: %v", amount, err)
+		}
+	}
 	s.save("pay/test", pending{expires: time.Now().Add(time.Minute)})
 	call("cancel", request{ID: "pay/test"})
 	reject("submit", request{ID: "pay/test"})
@@ -110,7 +117,7 @@ func TestFlow(t *testing.T) {
 	dest, _, _ := ed25519.GenerateKey(nil)
 	addr := asset.AddressOf(dest)
 	prep := func() object {
-		return call("prepare", request{Token: user.Token, To: hex.EncodeToString(addr[:]), Amount: "123"}).(object)
+		return call("prepare", request{Token: user.Token, To: hex.EncodeToString(addr[:]), Amount: "1.2500"}).(object)
 	}
 	b := prep()
 	q := request{ID: b["id"].(string)}
@@ -133,7 +140,7 @@ func TestFlow(t *testing.T) {
 		t.Fatal(e)
 	}
 	t.Log(from.Balance, from.Nonce, to.Balance)
-	if from.Balance.String() != "9876" || to.Balance.String() != "123" || from.Nonce != 1 {
+	if from.Balance.Coins() != "9998.749999999999999999" || to.Balance.Coins() != "1.25" || from.Nonce != 1 {
 		t.Fatal("unexpected settlement")
 	}
 }
@@ -148,6 +155,9 @@ func TestNativePayment(t *testing.T) {
 	}
 	p := pending{meta: metadata{ID: a.ID}, payment: pay}
 	r := paymentRequest(pay, a.ID)
+	if r.Total.Currency != "GCK" || r.Total.Value != "0.000000000000000123" || r.Instrument.DisplayName != "C1 · fee "+pay.Fee.Coins()+" GCK" {
+		t.Fatal("unexpected SPC display", r)
+	}
 	bad := spcAssert(t, a, r, nil, func(m map[string]any) { m["payeeName"] = "other" })
 	if _, e = p.finish(bad); e == nil {
 		t.Fatal("accepted wrong payee")
@@ -164,5 +174,18 @@ func TestNativePayment(t *testing.T) {
 	p.meta.ID = []byte("wrong")
 	if _, e = p.finish(proof); e == nil {
 		t.Fatal("accepted wrong credential")
+	}
+}
+
+func TestFaucetGCK(t *testing.T) {
+	script := t.TempDir() + "/cli.sh"
+	if err := os.WriteFile(script, []byte(`[[ "$*" == "wallet transfer --key account-000 --shard 1 --to recipient --amount-gck 10000" ]] || exit 1
+echo '{"admission":{"id":"accepted"}}'
+`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("C1_SCRIPT", script)
+	if _, err := newServer().fund(t.Context(), "recipient"); err != nil {
+		t.Fatal(err)
 	}
 }

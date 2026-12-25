@@ -69,7 +69,7 @@ a{color:#006c78;font-weight:600;text-underline-offset:4px}</style>
 </div></div>
 <div id="home" hidden>
 <aside><div class="row"><span class="eyebrow">可用余额 · GCK</span><button id="refresh">刷新余额</button></div>
-<output id="balance">—</output><small>根片 1 · 测试基础单位</small><hr>
+<output id="balance">—</output><small>根片 1 · 1 GCK = 10¹⁸ 最小单位</small><hr>
 我的收款地址<code id="address"></code><div class="row"><button id="copy">复制地址</button><a id="historyLink">地址记录</a></div>
 <hr><div class="row"><button id="lock">锁定钱包</button></div>
 <details><summary>链上信息</summary><output id="network"></output></details></aside>
@@ -78,7 +78,7 @@ a{color:#006c78;font-weight:600;text-underline-offset:4px}</style>
 <div id="sendBox">
 <div id="edit"><h2>发送测试币</h2>
 <label>收款地址<textarea rows="2" id="to" placeholder="粘贴 64 位收款地址" spellcheck="false"></textarea></label>
-<label>转账金额 · GCK<input id="amount" inputmode="numeric" placeholder="输入正整数"></label>
+<label>转账金额 · GCK<input id="amount" inputmode="decimal" placeholder="正数，最多 18 位小数"></label>
 <button class="primary" id="prepare">下一步 · 核对转账</button></div>
 <div id="review" hidden><h2>核对转账</h2><div id="summary"></div><button class="primary" id="confirm" disabled>使用 SPC 确认支付</button><button id="cancel" disabled>返回修改</button></div>
 </div>

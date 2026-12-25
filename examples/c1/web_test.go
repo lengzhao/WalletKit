@@ -26,7 +26,7 @@ func TestWeb(t *testing.T) {
 				w.Write([]byte(`{"balance":"0","nonce":"0"}`))
 				return
 			}
-			r.Host = "localhost:18715"
+			r.Host = "localhost:18725"
 			s.ServeHTTP(w, r)
 		case "/virtual-create":
 			var opts protocol.CredentialCreation
@@ -50,7 +50,7 @@ func TestWeb(t *testing.T) {
 			}
 			w.Write(spcAssert(t, a, &p, nil, nil))
 		default:
-			r.Host = "localhost:18715"
+			r.Host = "localhost:18725"
 			s.ServeHTTP(w, r)
 		}
 	}))

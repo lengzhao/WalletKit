@@ -122,24 +122,36 @@ function invalidate(){
 }
 $('to').oninput=$('amount').oninput=invalidate
 action('cancel',async()=>{await invalidate();return '已取消，未签名'})
+export function coins(raw){
+  if(typeof raw!=='string'||!/^\d+$/.test(raw))throw Error('无效的最小单位金额')
+  const digits=raw.padStart(19,'0')
+  const fraction=digits.slice(-18).replace(/0+$/,'')
+  return digits.slice(0,-18)+(fraction?'.'+fraction:'')
+}
+export function units(value){
+  if(!/^\d+(?:\.\d{1,18})?$/.test(value))throw Error('请输入正十进制 GCK 金额，最多 18 位小数')
+  const [whole,frac='']=value.split('.')
+  const n=BigInt(whole+frac.padEnd(18,'0'))
+  if(n===0n||n>=(1n<<128n))throw Error('金额必须大于零且在 uint128 范围内')
+  return n
+}
 action('prepare',async()=>{
   await invalidate()
-  const to=$('to').value.trim(),amount=$('amount').value.trim()
-  if(!/^[1-9][0-9]*$/.test(amount))throw Error('请输入正整数')
+  const to=$('to').value.trim(),raw=units($('amount').value),amount=coins(String(raw))
   if(!/^[a-f0-9]{64}$/.test(to))throw Error('收款地址应为 64 位小写十六进制字符')
   const b=await api('prepare',{to,amount})
-  if(b.payment.payeeName!==to||b.payment.total.value!==amount)throw Error('交易内容不一致')
+  if(b.payment.payeeName!==to||b.payment.total.currency!=='GCK'||b.payment.total.value!==amount)throw Error('交易内容不一致')
   pending=b
   show('summary',`收款地址
 ${to}
 
 转账金额　${amount} GCK
-手续费　　${b.fee} GCK
-合计扣除　${BigInt(amount)+BigInt(b.fee)} GCK
+手续费　　${coins(b.fee)} GCK
+合计扣除　${coins(String(raw+BigInt(b.fee)))} GCK
 
 根片 1 · nonce ${b.nonce}
 ${b.chain}`)
-  return '请核对后点击 SPC 确认。GCK 表示测试基础单位'
+  return '请核对后点击 SPC 确认。若弹窗金额或费用显示不完整，请取消。'
 })
 action('confirm',async()=>{
   const {id,payment:r}=pending
@@ -147,7 +159,7 @@ action('confirm',async()=>{
   let response, sent=false
   try{
     if(!globalThis.PaymentRequest)throw Error(unsupported)
-    if($('to').value.trim()!==r.payeeName||$('amount').value.trim()!==r.total.value)throw Error('输入已改变')
+    if($('to').value.trim()!==r.payeeName||coins(String(units($('amount').value)))!==r.total.value)throw Error('输入已改变')
     const data={credentialIds:r.credentialIds.map(b64u.dec),challenge:b64u.dec(r.challenge),rpId:r.rpId,instrument:r.instrument,timeout:r.timeout,payeeName:r.payeeName}
     const pr=new PaymentRequest([{supportedMethods:'secure-payment-confirmation',data}],{total:{label:'Total',amount:r.total}})
     if(pr.canMakePayment && !await pr.canMakePayment())throw Error(unsupported)
@@ -185,7 +197,7 @@ function stage(){
 }
 async function refresh(){
   const b=await api('balance')
-  show('balance',browser?BigInt(b.balance).toLocaleString('en-US'):b.balance)
+  show('balance',coins(b.balance))
   show('network','Shard 1 · nonce '+b.nonce+' · '+b.at)
   return b.balance
 }
@@ -211,10 +223,9 @@ async function lookup(id,auto=false){
       return
     }
     if(version!==v)return
-    if(!browser){show('result',JSON.stringify(r));return}
     if(r.receipt){
       const a=r.receipt
-      show('result',(a.status==='success'?'执行成功':'执行状态 · '+a.status)+'\n手续费  '+a.fee+' GCK')
+      show('result',(a.status==='success'?'执行成功':'执行状态 · '+a.status)+'\n手续费  '+coins(a.fee)+' GCK')
       if(token)await refresh().catch(()=>show('balance','—'))
       return
     }
@@ -229,7 +240,7 @@ if(browser){
 
 // Only the public route crosses origins. Keep wallet state in this document.
 if(browser){
-  const origin='http://localhost:18717'
+  const origin='http://localhost:18727'
   const frame=$('chain')
   const valid=path=>typeof path==='string' && /^\/(?:tx\/[a-f0-9]{64}|address\/[a-f0-9]{64}|block\/[a-f0-9]+|search\?q=[^#]*)?$/i.test(path)
   function route(){
