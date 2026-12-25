@@ -1,0 +1,21 @@
+<!doctype html>
+<html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>C1 · 本地测试钱包</title>
+<style>
+*{box-sizing:border-box}body{margin:0 auto;padding:32px 16px;max-width:760px;background:#eff4f4;color:#173539;font:16px/1.6 system-ui}section,header{padding:22px;border-radius:18px;background:white;margin-bottom:16px}header{background:#103637;color:#d7f8ef}h1,h2,p{margin:0 0 10px}h2{font-size:18px}input,textarea,button{font:inherit;border-radius:8px;padding:9px 12px;margin:5px 0}input,textarea{width:100%;border:1px solid #bbcdcb}button{cursor:pointer;border:0;background:#09685c;color:white}button:disabled{opacity:.45;cursor:default}pre,output{overflow-wrap:anywhere;white-space:pre-wrap;display:block}#balance{font-size:32px}small{color:#546969}#status{position:sticky;bottom:6px;background:#ffecc8;border-radius:10px;padding:12px}
+</style>
+<header>C1 / ROOT 01 · 仅本地测试资产<h1>原生钱包</h1><output id="address">尚未解锁</output><output id="balance">—</output>基础单位</header>
+<section><h2>01　创建或恢复账户</h2>
+<input id="password" type="password" autocomplete="off" placeholder="备份密码，至少 12 位">
+<textarea id="backup" rows="3" placeholder="恢复时粘贴加密备份 JSON"></textarea>
+<button id="create">新建账户</button> <button id="restore">恢复</button> <button id="download">下载加密备份</button> <button id="lock">锁定</button>
+<p><small>请先离线保存备份和密码。刷新将清除内存中的密钥。恢复后可使用原设备凭据，服务重启后需重新注册。</small></p></section>
+<section><h2>02　账户与支付凭据</h2>
+<button id="refresh">查询余额</button> <button id="fund">领取 10000 测试单位</button> <button id="register">注册 WebAuthn 支付凭据</button>
+<output id="network"></output></section>
+<section><h2>03　根片转账</h2><input id="to" placeholder="收款地址 · 64 位十六进制"><input id="amount" inputmode="numeric" placeholder="整数基础单位">
+<button id="prepare">准备转账</button> <button id="confirm" disabled>SPC 确认</button> <button id="cancel" disabled>取消</button>
+<output id="summary"></output></section>
+<section><h2>04　交易回执</h2><input id="tx" placeholder="交易 ID"><button id="receipt">查询回执</button><pre id="result"></pre></section>
+<output id="status" role="status">请创建或恢复账户</output>
+<script type="module" src="/app.mjs"></script></html>
