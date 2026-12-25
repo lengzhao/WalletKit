@@ -1,6 +1,10 @@
 package main
 
 import (
+	capasset "github.com/lengzhao/GoChainKit/cap/asset"
+	query "github.com/lengzhao/GoChainKit/cap/query/account"
+	wallet "github.com/lengzhao/GoChainKit/wallet/account"
+
 	"context"
 	"crypto/ed25519"
 	"encoding/base64"
@@ -60,14 +64,36 @@ func TestFlow(t *testing.T) {
 			t.Fatalf("accepted %s", op)
 		}
 	}
-	key, sk, _ := ed25519.GenerateKey(nil)
-	user := request{Key: key}
 	a := virtualauthn.New("localhost", origin)
-	c := call("challenge", user).(object)
-	reg := request{Key: key, ID: c["id"].(string), Signature: ed25519.Sign(sk, c["message"].([]byte))}
-	r := call("register", reg).(object)
-	reject("register", reg)
-	call("registered", request{ID: r["id"].(string), Credential: a.Create(r["options"].(*protocol.CredentialCreation))})
+	r := call("register", request{}).(object)
+	reg := request{ID: r["id"].(string), Credential: a.Create(r["options"].(*protocol.CredentialCreation))}
+	first := call("registered", reg).(object)
+	reject("registered", reg)
+	m := first["meta"].(metadata)
+	key := m.Handle
+	pub, _ := a.Key.PublicKey.Bytes()
+	expected := asset.AddressOf(pub)
+	if first["address"] != hex.EncodeToString(expected[:]) {
+		t.Fatal("wrong native address")
+	}
+	s = newServer()
+	reject("login", request{})
+	login := func() object { return call("login", request{Meta: m}).(object) }
+	l := login()
+	wrong := virtualauthn.New("localhost", origin)
+	reject("unlock", request{ID: l["id"].(string), Credential: wrong.Get(l["options"].(*protocol.CredentialAssertion), key)})
+	l = login()
+	unlock := request{ID: l["id"].(string), Credential: a.Get(l["options"].(*protocol.CredentialAssertion), key)}
+	restored := call("unlock", unlock).(object)
+	reject("unlock", unlock)
+	if restored["address"] != first["address"] {
+		t.Fatal("address changed")
+	}
+	user := request{Token: restored["token"].(string)}
+	reject("prepare", request{Token: user.Token, To: "bad", Amount: "1"})
+	s.save("pay/test", pending{expires: time.Now().Add(time.Minute)})
+	call("cancel", request{ID: "pay/test"})
+	reject("submit", request{ID: "pay/test"})
 	if os.Getenv("C1_LIVE") != "1" {
 		return
 	}
@@ -84,30 +110,59 @@ func TestFlow(t *testing.T) {
 	dest, _, _ := ed25519.GenerateKey(nil)
 	addr := asset.AddressOf(dest)
 	prep := func() object {
-		return call("prepare", request{Key: key, To: hex.EncodeToString(addr[:]), Amount: "123"}).(object)
+		return call("prepare", request{Token: user.Token, To: hex.EncodeToString(addr[:]), Amount: "123"}).(object)
 	}
 	b := prep()
 	q := request{ID: b["id"].(string)}
 	call("cancel", q)
-	reject("approve", q)
+	reject("submit", q)
 	b = prep()
 	q = request{ID: b["id"].(string), Credential: spcAssert(t, a, b["payment"].(*passkey.PaymentRequest), key, func(p map[string]any) { p["payeeName"] = "other" })}
-	reject("approve", q)
+	reject("submit", q)
 	b = prep()
 	q = request{ID: b["id"].(string), Credential: spcAssert(t, a, b["payment"].(*passkey.PaymentRequest), key, nil)}
-	v := call("approve", q).(object)
-	reject("approve", q)
-	submit := request{ID: v["id"].(string), Signature: ed25519.Sign(sk, v["message"].([]byte))}
-	tx := call("submit", submit).(gateway.Admission)
-	reject("submit", submit)
+	tx := call("submit", q).(gateway.Admission)
+	reject("submit", q)
 	if _, e = s.gw.Wait(ctx, tx.ID, 1); e != nil {
 		t.Fatal(e)
 	}
 	t.Logf("fund %s tx %s receipt %+v", fund.ID, tx.ID, call("receipt", request{ID: tx.ID}))
 	from := call("balance", user).(gateway.AccountState)
-	to := call("balance", request{Key: dest}).(gateway.AccountState)
+	to, e := s.gw.Account(ctx, 1, addr)
+	if e != nil {
+		t.Fatal(e)
+	}
 	t.Log(from.Balance, from.Nonce, to.Balance)
 	if from.Balance.String() != "9876" || to.Balance.String() != "123" || from.Nonce != 1 {
 		t.Fatal("unexpected settlement")
+	}
+}
+
+func TestNativePayment(t *testing.T) {
+	a := virtualauthn.New("localhost", origin)
+	pub, _ := a.Key.PublicKey.Bytes()
+	platform := query.Platform{ShardCount: 1, Shards: []query.PlatformShard{{ID: 1, Network: "root", Chain: "01"}}}
+	pay, e := wallet.PrepareSPC(&platform, 1, 1, pub, capasset.Address{2}, capasset.Units(123))
+	if e != nil {
+		t.Fatal(e)
+	}
+	p := pending{meta: metadata{ID: a.ID}, payment: pay}
+	r := paymentRequest(pay, a.ID)
+	bad := spcAssert(t, a, r, nil, func(m map[string]any) { m["payeeName"] = "other" })
+	if _, e = p.finish(bad); e == nil {
+		t.Fatal("accepted wrong payee")
+	}
+	proof := spcAssert(t, a, r, nil, nil)
+	signed, e := p.finish(proof)
+	if e != nil {
+		t.Fatal(e)
+	}
+	tx, e := wallet.DecodeSigned(signed)
+	if e != nil || tx.Sender() != asset.AddressOf(pub) || tx.VerifySPC(platform.ChainID(1)) != nil {
+		t.Fatal("invalid native transaction", e)
+	}
+	p.meta.ID = []byte("wrong")
+	if _, e = p.finish(proof); e == nil {
+		t.Fatal("accepted wrong credential")
 	}
 }

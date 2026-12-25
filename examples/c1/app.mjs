@@ -1,4 +1,3 @@
-import {createVault,openVault} from './vault.mjs'
 const $ = (id) => document.getElementById(id);
 const b64u = {
   enc: (buf) => btoa(String.fromCharCode(...new Uint8Array(buf))).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, ""),
@@ -25,11 +24,10 @@ function credentialJSON(c) {
   out.authenticatorAttachment = c.authenticatorAttachment || undefined;
   return out;
 }
-const bytes = s => Uint8Array.from(atob(s),c=>c.charCodeAt(0))
 const show = (id,value) => $(id).textContent=value
-let vault, pending, busy=false
+let token, pending, busy=false
 async function api(op,body={}){
-  const res=await fetch('/'+op,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({key:vault?.publicKey,...body})})
+  const res=await fetch('/'+op,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({token,...body})})
   if(!res.ok) throw Error(await res.text())
   return res.json()
 }
@@ -37,56 +35,83 @@ function action(id,fn){
   $(id).onclick=async()=>{
     if(busy)return
     busy=true
+    if(browser)$('status').classList.remove('error')
     show('status','处理中…')
     document.querySelectorAll('input,textarea,button').forEach(x=>x.disabled=true)
     try{
-      if(!vault && !['create','restore','receipt','lock'].includes(id))throw Error('请先解锁')
+      if(!token && !['create','restore','receipt','lock'].includes(id))throw Error('请先解锁')
       show('status',await fn() || '已完成')
-    }catch(e){show('status',e.name==='AbortError'?'已取消，未提交':e.message)}
+    }catch(e){
+      const errors={
+        'invalid recipient':'请检查收款地址。',
+        'insufficient balance including fee':'余额不足，请预留手续费或先领取测试币。',
+        'rate limited: 10s global, 60s per address':'领取过于频繁，请稍后重试。同一地址需间隔 60 秒。'
+      }
+      if(browser){
+        $('status').classList.add('error')
+      }
+      show('status',
+        ['AbortError','NotAllowedError'].includes(e.name)?'已取消或超时，未提交':
+        e.name==='NotSupportedError'?'当前环境不支持设备支付，请使用支持 SPC 的浏览器。':errors[e.message]||e.message)
+    }
     finally{
       busy=false
       document.querySelectorAll('input,textarea,button').forEach(x=>x.disabled=false)
       $('confirm').disabled=$('cancel').disabled=!pending
-      $('create').disabled=$('restore').disabled=!!vault
+      $('create').disabled=$('restore').disabled=!!token
+      if(browser)stage()
     }
   }
 }
+
+const storageKey='c1.native.v1'
+const saved=localStorage.getItem(storageKey)
+$('create').hidden=!!saved
+$('restore').hidden=!saved
+if(saved)show('intro','欢迎回来')
+const unsupported='当前环境不支持安全支付确认（SPC），无法转账。'
+if(!globalThis.PaymentRequest)show('status',unsupported)
 for(const id of ['create','restore'])action(id,async()=>{
-  const password=$('password').value
-  $('password').value=''
-  vault=await (id==='create'?createVault(password):openVault($('backup').value.trim(),password))
-  $('backup').value=vault.backup
-  const hash=await crypto.subtle.digest('SHA-256',bytes(vault.publicKey))
-  show('address',Array.from(new Uint8Array(hash),b=>b.toString(16).padStart(2,'0')).join(''))
-  return '已解锁，请保存加密备份'
-})
-action('download',()=>{
-  const a=document.createElement('a')
-  a.href=URL.createObjectURL(new Blob([vault.backup],{type:'application/json'}))
-  a.download='c1-'+$('address').textContent.slice(0,12)+'.json'
-  a.click()
-  setTimeout(()=>URL.revokeObjectURL(a.href),1000)
+  if(!navigator.credentials)throw Error('当前浏览器不支持 Passkey')
+  let user
+  if(id==='create'){
+    if(localStorage.getItem(storageKey))throw Error('已有钱包，请刷新')
+    const r=await api('register')
+    const c=await navigator.credentials.create(creationOptions(r.options))
+    user=await api('registered',{id:r.id,credential:credentialJSON(c)})
+    localStorage.setItem(storageKey,JSON.stringify(user.meta))
+  }else{
+    const r=await api('login',{meta:JSON.parse(saved)})
+    const pk=r.options.publicKey
+    pk.challenge=b64u.dec(pk.challenge)
+    for(const c of pk.allowCredentials)c.id=b64u.dec(c.id)
+    const c=await navigator.credentials.get({publicKey:pk})
+    user=await api('unlock',{id:r.id,credential:credentialJSON(c)})
+  }
+  token=user.token
+  show('address',user.address)
+  $('entry').hidden=true
+  $('home').hidden=false
+  const balance=await refresh().catch(()=>null)
+  if(browser)panel(balance==='0'?'fund':'send')
+  if(!globalThis.PaymentRequest)return unsupported
+  return balance===null?'钱包已解锁，余额暂不可用，请刷新余额。':'钱包已解锁'
 })
 action('lock',()=>location.reload())
-action('refresh',async()=>{
-  const b=await api('balance')
-  show('balance',b.balance)
-  show('network','Shard 1 · nonce '+b.nonce+' · '+b.at)
-})
+action('refresh',async()=>{await refresh();return '余额已更新'})
 function submitted(a){
   $('tx').value=a.id
+  if(browser){
+    panel('tx')
+    show('result','正在查询链上回执…')
+    void lookup(a.id,true)
+    return '已提交，可在下方查看回执。'
+  }
   show('result',JSON.stringify(a,null,2))
   return '网关状态 '+a.status+'，请稍后查回执和余额'
 }
 action('fund',async()=>submitted(await api('faucet')))
-action('receipt',async()=>show('result',JSON.stringify(await api('receipt',{id:$('tx').value.trim()}),null,2)) && '已查询')
-action('register',async()=>{
-  const c=await api('challenge')
-  const r=await api('register',{id:c.id,signature:await vault.sign(bytes(c.message))})
-  const cred=await navigator.credentials.create(creationOptions(r.options))
-  await api('registered',{id:r.id,credential:credentialJSON(cred)})
-  return '已注册，实际支付能力以 SPC 确认为准'
-})
+action('receipt',()=>lookup($('tx').value.trim()))
 function invalidate(){
   const old=pending
   pending=null
@@ -100,10 +125,19 @@ action('prepare',async()=>{
   await invalidate()
   const to=$('to').value.trim(),amount=$('amount').value.trim()
   if(!/^[1-9][0-9]*$/.test(amount))throw Error('请输入正整数')
+  if(!/^[a-f0-9]{64}$/.test(to))throw Error('收款地址应为 64 位小写十六进制字符')
   const b=await api('prepare',{to,amount})
   if(b.payment.payeeName!==to||b.payment.total.value!==amount)throw Error('交易内容不一致')
   pending=b
-  show('summary',b.chain+'\n收款 '+to+'\n转出 '+amount+' · 手续费 '+b.fee+' · nonce '+b.nonce)
+  show('summary',`收款地址
+${to}
+
+转账金额　${amount} GCK
+手续费　　${b.fee} GCK
+合计扣除　${BigInt(amount)+BigInt(b.fee)} GCK
+
+根片 1 · nonce ${b.nonce}
+${b.chain}`)
   return '请核对后点击 SPC 确认。GCK 表示测试基础单位'
 })
 action('confirm',async()=>{
@@ -111,14 +145,15 @@ action('confirm',async()=>{
   pending=null
   let response, sent=false
   try{
+    if(!globalThis.PaymentRequest)throw Error(unsupported)
     if($('to').value.trim()!==r.payeeName||$('amount').value.trim()!==r.total.value)throw Error('输入已改变')
     const data={credentialIds:r.credentialIds.map(b64u.dec),challenge:b64u.dec(r.challenge),rpId:r.rpId,instrument:r.instrument,timeout:r.timeout,payeeName:r.payeeName}
     const pr=new PaymentRequest([{supportedMethods:'secure-payment-confirmation',data}],{total:{label:'Total',amount:r.total}})
+    if(pr.canMakePayment && !await pr.canMakePayment())throw Error(unsupported)
     response=await pr.show()
-    const m=await api('approve',{id,credential:credentialJSON(response.details)})
-    const signature=await vault.sign(bytes(m.message))
+    const credential=credentialJSON(response.details)
     sent=true
-    const result=await api('submit',{id:m.id,signature})
+    const result=await api('submit',{id,credential})
     await response.complete('success').catch(()=>{})
     return submitted(result)
   }catch(e){
@@ -128,3 +163,61 @@ action('confirm',async()=>{
     throw e
   }finally{show('summary','')}
 })
+
+const browser=typeof window!=='undefined'
+function select(ids,current){
+  for(const id of ids){
+    const button=$(id+'Tab')
+    button.classList.toggle('selected',id===current)
+    button.setAttribute('aria-pressed',String(id===current))
+  }
+}
+function panel(tab){
+  select(['send','fund','tx'],tab)
+  for(const id of ['send','fund','tx'])$(id+'Box').hidden=id!==tab
+  show('status','')
+}
+function stage(){
+  $('edit').hidden=!!pending
+  $('review').hidden=!pending
+  if(browser)for(const id of ['fundTab','txTab','fund'])$(id).disabled=!!pending
+}
+async function refresh(){
+  const b=await api('balance')
+  show('balance',browser?BigInt(b.balance).toLocaleString('en-US'):b.balance)
+  show('network','Shard 1 · nonce '+b.nonce+' · '+b.at)
+  return b.balance
+}
+let version=0
+async function lookup(id,auto=false){
+  const v=++version
+  if(!/^[0-9a-f]{64}$/i.test(id))throw Error('请输入完整的 64 位交易 ID')
+
+  for(let n=0;n<(auto?30:1);n++){
+    if(auto)await new Promise(resolve=>setTimeout(resolve,2000))
+    if(version!==v)return
+    let r
+    try{r=await api('receipt',{id})}
+    catch(e){
+      if(auto&&n<29)continue
+      if(version!==v)return
+      show('result','暂时查不到回执，请稍后再查。')
+      if(!auto)throw Error('请核对交易 ID，刚提交的交易可能还在等待打包。')
+      return
+    }
+    if(version!==v)return
+    if(!browser){show('result',JSON.stringify(r));return}
+    if(r.receipt){
+      const a=r.receipt
+      show('result',(a.status==='success'?'执行成功':'执行状态 · '+a.status)+'\n手续费  '+a.fee+' GCK')
+      if(token)await refresh().catch(()=>show('balance','—'))
+      return
+    }
+    show('result','等待链上确认，请稍后再查。')
+  }
+}
+if(browser){
+  for(const t of ['send','fund','tx'])$(t+'Tab').onclick=()=>panel(t)
+  $('tx').oninput=()=>{version++;show('result','')}
+  action('copy',async()=>{await navigator.clipboard.writeText($('address').textContent);return '已复制收款地址'})
+}

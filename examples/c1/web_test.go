@@ -14,13 +14,20 @@ import (
 
 // Only the test binary supplies a virtual platform authenticator.
 func TestWeb(t *testing.T) {
-	if os.Getenv("C1_WEB") != "1" {
-		t.Skip("requires Node 22 and local funded C1")
+	if _, err := exec.LookPath("node"); err != nil {
+		t.Skip("Node 22 required")
 	}
 	s := newServer()
 	a := virtualauthn.New("localhost", origin)
 	h := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
+		case "/balance":
+			if os.Getenv("C1_WEB") != "1" {
+				w.Write([]byte(`{"balance":"0","nonce":"0"}`))
+				return
+			}
+			r.Host = "localhost:18715"
+			s.ServeHTTP(w, r)
 		case "/virtual-create":
 			var opts protocol.CredentialCreation
 			if e := json.NewDecoder(r.Body).Decode(&opts); e != nil {
@@ -28,6 +35,13 @@ func TestWeb(t *testing.T) {
 				return
 			}
 			w.Write(a.Create(&opts))
+		case "/virtual-get":
+			var opts protocol.CredentialAssertion
+			if e := json.NewDecoder(r.Body).Decode(&opts); e != nil {
+				http.Error(w, e.Error(), 400)
+				return
+			}
+			w.Write(a.Get(&opts, nil))
 		case "/virtual-assert":
 			var p passkey.PaymentRequest
 			if e := json.NewDecoder(r.Body).Decode(&p); e != nil {
@@ -36,7 +50,7 @@ func TestWeb(t *testing.T) {
 			}
 			w.Write(spcAssert(t, a, &p, nil, nil))
 		default:
-			r.Host = "localhost:18705"
+			r.Host = "localhost:18715"
 			s.ServeHTTP(w, r)
 		}
 	}))

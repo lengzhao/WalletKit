@@ -3,10 +3,9 @@ package main
 import (
 	"bytes"
 	"context"
-	"crypto/ed25519"
 	"crypto/rand"
 	"embed"
-	"encoding/binary"
+	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -18,63 +17,57 @@ import (
 	"net/http"
 	"os"
 	"os/exec"
+	"strings"
 	"sync"
 	"time"
 
+	"github.com/fxamacker/cbor/v2"
+	"github.com/go-webauthn/webauthn/protocol"
+	"github.com/go-webauthn/webauthn/webauthn"
 	capasset "github.com/lengzhao/GoChainKit/cap/asset"
 	query "github.com/lengzhao/GoChainKit/cap/query/account"
-	sig "github.com/lengzhao/GoChainKit/cap/signer"
 	accountclient "github.com/lengzhao/GoChainKit/client/account"
 	"github.com/lengzhao/GoChainKit/client/gateway"
 	"github.com/lengzhao/GoChainKit/common/asset"
-	"github.com/lengzhao/GoChainKit/model/account"
 	wallet "github.com/lengzhao/GoChainKit/wallet/account"
 	"github.com/lengzhao/WalletKit/passkey"
 )
 
-const origin = "http://localhost:18705"
+const origin = "http://localhost:18715"
 
-//go:embed index.html app.mjs vault.mjs
+//go:embed index.html app.mjs
 var files embed.FS
 
-type browser struct{ key, signature []byte }
-
-func (b browser) PublicKey(context.Context) (sig.PublicKey, error) {
-	return sig.PublicKey{Algorithm: account.KeyAlgorithm, Bytes: b.key}, nil
+type metadata struct {
+	Handle, ID, COSE []byte
+	BackupEligible   bool
 }
 
-// Mirror the private frame function in GoChainKit keystore/ed25519.
-func frame(d sig.Domain, p []byte) ([]byte, error) {
-	if d.Chain == "" || d.Purpose == "" || d.Version == "" {
-		return nil, fmt.Errorf("ed25519: incomplete signing domain")
+func (m metadata) public() ([]byte, error) {
+	var k struct {
+		Type  int    `cbor:"1,keyasint"`
+		Alg   int    `cbor:"3,keyasint"`
+		Curve int    `cbor:"-1,keyasint"`
+		X     []byte `cbor:"-2,keyasint"`
+		Y     []byte `cbor:"-3,keyasint"`
 	}
-	b := []byte("GoChainKit/sign/ed25519/v1\x00")
-	for _, v := range [][]byte{[]byte(d.Chain), []byte(d.Purpose), []byte(d.Version), p} {
-		b = binary.BigEndian.AppendUint64(b, uint64(len(v)))
-		b = append(b, v...)
+	if len(m.Handle) != 32 || len(m.ID) == 0 || cbor.Unmarshal(m.COSE, &k) != nil || k.Type != 2 || k.Alg != -7 || k.Curve != 1 || len(k.X) != 32 || len(k.Y) != 32 {
+		return nil, errors.New("ES256 payment credential required")
 	}
-	return b, nil
-}
-
-func (b browser) Sign(_ context.Context, d sig.Domain, p []byte) ([]byte, error) {
-	msg, e := frame(d, p)
-	if e != nil || !ed25519.Verify(b.key, msg, b.signature) {
-		return nil, errors.New("invalid wallet signature")
-	}
-	return b.signature, nil
+	pub := append(append([]byte{4}, k.X...), k.Y...)
+	_, e := wallet.SPCAddress(pub)
+	return pub, e
 }
 
 type pending struct {
-	expires  time.Time
-	key      []byte
-	intent   passkey.Intent
-	platform *query.Platform
-	tx       account.Transaction
+	expires time.Time
+	meta    metadata
+	svc     *passkey.Service
+	intent  passkey.Intent
+	payment wallet.SPCPayment
 }
 type server struct {
 	gw       *gateway.Gateway
-	store    *passkey.MemStore
-	svc      *passkey.Service
 	mu       sync.Mutex
 	requests map[string]pending
 	next     time.Time
@@ -82,7 +75,8 @@ type server struct {
 }
 type object map[string]any
 type request struct {
-	Key, Signature []byte
+	Token          string
+	Meta           metadata
 	ID, To, Amount string
 	Credential     json.RawMessage
 }
@@ -123,76 +117,115 @@ func (s *server) call(ctx context.Context, op string, q request) (any, error) {
 		}
 		receipt, e := accountclient.DecodeReceipt(raw)
 		return object{"transaction": st, "receipt": receipt}, e
-	case "registered":
-		_, e := s.svc.FinishRegistration(ctx, q.ID, q.Credential)
-		return object{"registered": e == nil}, e
-	case "cancel":
-		_, e := s.take(q.ID)
-		return object{"cancelled": true}, e
-	case "approve", "submit":
+	case "register", "login":
+		// Each ceremony gets its own store. Browser metadata is untrusted until UV succeeds.
+		store := passkey.NewMemStore()
+		svc, e := passkey.New(passkey.Config{RPID: "localhost", RPDisplayName: "C1 Local", RPOrigins: []string{origin}}, store)
+		if e != nil {
+			return nil, e
+		}
+		m := q.Meta
+		if op == "register" {
+			m = metadata{Handle: make([]byte, 32)}
+			rand.Read(m.Handle)
+		} else if _, e = m.public(); e != nil {
+			return nil, e
+		}
+		name := "C1 " + stringID(m.Handle)[:10]
+		store.PutUser(passkey.User{ID: m.Handle, Name: name, DisplayName: name})
+		p := pending{expires: time.Now().Add(3 * time.Minute), svc: svc, meta: m}
+		if op == "register" {
+			id, o, e := svc.BeginPaymentRegistration(ctx, m.Handle, nil)
+			if e != nil {
+				return nil, e
+			}
+			o.Response.Parameters = []protocol.CredentialParameter{{Type: protocol.PublicKeyCredentialType, Algorithm: -7}}
+			s.save(id, p)
+			return object{"id": id, "options": o}, nil
+		}
+		c := webauthn.Credential{ID: m.ID, PublicKey: m.COSE}
+		c.Flags.BackupEligible = m.BackupEligible
+		if e = store.AddCredential(ctx, m.Handle, c, nil); e != nil {
+			return nil, e
+		}
+		u, e := store.User(ctx, m.Handle)
+		if e != nil {
+			return nil, e
+		}
+		p.intent = passkey.Intent{ChainID: "C1", Account: stringID(m.ID), Payload: []byte("unlock/" + origin)}
+		id, o, e := svc.BeginAuthorization(ctx, u, p.intent)
+		if e != nil {
+			return nil, e
+		}
+		s.save(id, p)
+		return object{"id": id, "options": o}, nil
+	case "registered", "unlock":
+		p, e := s.take(q.ID)
+		if e != nil || p.svc == nil {
+			return nil, errors.New("invalid ceremony")
+		}
+		m := p.meta
+		if op == "registered" {
+			c, e := p.svc.FinishRegistration(ctx, q.ID, q.Credential)
+			if e != nil {
+				return nil, e
+			}
+			m.ID, m.COSE, m.BackupEligible = c.ID, c.PublicKey, c.Flags.BackupEligible
+		} else if _, e = p.svc.FinishAuthorization(ctx, q.ID, p.intent, q.Credential); e != nil {
+			return nil, e
+		}
+		pub, e := m.public()
+		if e != nil {
+			return nil, e
+		}
+		a, _ := wallet.SPCAddress(pub)
+		token := "session/" + rand.Text()
+		s.save(token, pending{expires: time.Now().Add(8 * time.Hour), meta: m})
+		return object{"meta": m, "address": hex.EncodeToString(a[:]), "token": token}, nil
+	case "cancel", "submit":
+		if !strings.HasPrefix(q.ID, "pay/") {
+			return nil, errors.New("invalid payment")
+		}
 		p, e := s.take(q.ID)
 		if e != nil {
 			return nil, e
 		}
-		if op == "approve" {
-			if _, e = s.svc.FinishAuthorization(ctx, q.ID, p.intent, q.Credential); e != nil {
-				return nil, e
-			}
-			id := "signed/" + rand.Text()
-			s.save(id, p)
-			return object{"id": id, "message": p.intent.Payload}, nil
+		if op == "cancel" {
+			return object{"cancelled": true}, nil
 		}
-		if len(q.ID) < 7 || q.ID[:7] != "signed/" {
-			return nil, errors.New("SPC required")
-		}
-		w, e := wallet.New(ctx, browser{p.key, q.Signature})
+		tx, e := p.finish(q.Credential)
 		if e != nil {
 			return nil, e
 		}
-		tx, e := w.Sign(ctx, p.platform, 1, p.tx)
-		if e != nil {
-			return nil, e
-		}
-		a, e := s.gw.Submit(ctx, tx)
+		admission, e := s.gw.Submit(ctx, tx)
 		if e != nil {
 			return nil, fmt.Errorf("check %s before retry: %w", tx.ID, e)
 		}
-		return a, nil
+		return admission, nil
 	}
-	w, e := wallet.New(ctx, browser{key: q.Key})
+	s.mu.Lock()
+	session, ok := s.requests[q.Token]
+	s.mu.Unlock()
+	if !ok || !strings.HasPrefix(q.Token, "session/") || time.Now().After(session.expires) {
+		return nil, errors.New("请刷新后重新验证 Passkey")
+	}
+	pub, e := session.meta.public()
 	if e != nil {
 		return nil, e
 	}
-	addr := hex.EncodeToString(w.Addr[:])
+	addr, _ := wallet.SPCAddress(pub)
 	switch op {
-	case "challenge":
-		id := "register/" + rand.Text()
-		msg := []byte(origin + "/" + addr + "/" + id)
-		s.save(id, pending{expires: time.Now().Add(time.Minute), key: q.Key, intent: passkey.Intent{Payload: msg}})
-		return object{"id": id, "message": msg}, nil
-	case "register":
-		p, e := s.take(q.ID)
-		if e != nil || p.platform != nil || !bytes.Equal(p.key, q.Key) || !ed25519.Verify(q.Key, p.intent.Payload, q.Signature) {
-			return nil, errors.New("wallet proof required")
-		}
-		s.store.PutUser(passkey.User{ID: q.Key, Name: addr, DisplayName: addr})
-		id, options, e := s.svc.BeginPaymentRegistration(ctx, q.Key, nil)
-		return object{"id": id, "options": options}, e
 	case "faucet":
-		return s.fund(ctx, addr)
+		return s.fund(ctx, hex.EncodeToString(addr[:]))
 	case "balance":
-		return s.gw.Account(ctx, 1, w.Addr)
+		return s.gw.Account(ctx, 1, addr)
 	case "prepare":
-		u, e := s.store.User(ctx, q.Key)
-		if e != nil {
-			return nil, errors.New("register a payment passkey first")
-		}
 		to, e := asset.ParseAddress(q.To)
-		if e != nil || to == w.Addr {
+		if e != nil || to == addr {
 			return nil, errors.New("invalid recipient")
 		}
 		amount, e := capasset.ParseAmount(q.Amount)
-		if e != nil || amount.IsZero() {
+		if e != nil || amount.IsZero() || amount.String() != q.Amount {
 			return nil, errors.New("invalid amount")
 		}
 		platform, e := s.gw.Platform(ctx)
@@ -202,40 +235,27 @@ func (s *server) call(ctx context.Context, op string, q request) (any, error) {
 		if platform.ShardCount != 1 || platform.ChainID(1) == "" {
 			return nil, errors.New("expected C1 root")
 		}
-		state, e := s.gw.Account(ctx, 1, w.Addr)
+		state, e := s.gw.Account(ctx, 1, addr)
 		if e != nil {
 			return nil, e
 		}
-		tx := w.Transfer(to, amount, capasset.Amount{}, state.Nonce+1, nil)
-		tx.MaxFee, e = wallet.Quote(platform, 1, tx)
+		nonce := state.Nonce + 1
+		pay, e := wallet.PrepareSPC(platform, 1, nonce, pub, to, amount)
 		if e != nil {
 			return nil, e
 		}
-		total, e := amount.Add(tx.MaxFee)
+		total, e := amount.Add(pay.Fee)
 		if e != nil || state.Balance.Less(total) {
 			return nil, errors.New("insufficient balance including fee")
 		}
-		tx.PublicKey = q.Key
-		tx.Shard = account.ShardID(1)
-		payload, e := tx.SigningPayload()
-		if e != nil {
-			return nil, e
-		}
-		chain := platform.ChainID(1)
-		msg, e := frame(account.Domain(chain), payload)
-		if e != nil {
-			return nil, e
-		}
-		intent := passkey.Intent{ChainID: fmt.Sprintf("%x", chain), Account: addr, Payload: msg, Payment: &passkey.PaymentDisplay{PayeeName: q.To, Currency: "GCK", Value: amount.String(), InstrumentName: "C1 test units · fee " + tx.MaxFee.String(), InstrumentIcon: origin + "/icon.png"}}
-		id, r, e := s.svc.BeginPaymentConfirmation(ctx, u, intent)
-		if e != nil {
-			return nil, e
-		}
-		s.save(id, pending{time.Now().Add(2 * time.Minute), q.Key, intent, platform, tx})
-		return object{"id": id, "payment": r, "fee": tx.MaxFee.String(), "nonce": fmt.Sprint(tx.Nonce), "chain": intent.ChainID}, nil
+		id := "pay/" + rand.Text()
+		s.save(id, pending{expires: time.Now().Add(2 * time.Minute), meta: session.meta, payment: pay})
+		r := paymentRequest(pay, session.meta.ID)
+		return object{"id": id, "payment": r, "fee": pay.Fee.String(), "nonce": fmt.Sprint(nonce), "chain": fmt.Sprintf("%x", platform.ChainID(1))}, nil
 	}
 	return nil, errors.New("unknown action")
 }
+func stringID(b []byte) string { return base64.RawURLEncoding.EncodeToString(b) }
 func (s *server) fund(ctx context.Context, addr string) (any, error) {
 	script := os.Getenv("C1_SCRIPT")
 	if script == "" {
@@ -272,21 +292,13 @@ func iconPNG() []byte {
 	return b.Bytes()
 }
 func newServer() *server {
-	store := passkey.NewMemStore()
-	svc, e := passkey.New(passkey.Config{RPID: "localhost", RPDisplayName: "C1 Local", RPOrigins: []string{origin}}, store)
-	if e != nil {
-		panic(e)
-	}
-	url := "http://127.0.0.1:31880"
-	if os.Getenv("C1_DRILL") == "1" {
-		url = "http://127.0.0.1:33880"
-	}
-	return &server{gw: &gateway.Gateway{BaseURL: url, HTTP: &http.Client{Timeout: 8 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}}, store: store, svc: svc, requests: make(map[string]pending), claims: make(map[string]time.Time)}
+	url := "http://127.0.0.1:31890"
+	return &server{gw: &gateway.Gateway{BaseURL: url, HTTP: &http.Client{Timeout: 8 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}}, requests: make(map[string]pending), claims: make(map[string]time.Time)}
 }
 func (s *server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
 	w.Header().Set("Content-Security-Policy", "default-src 'self'; style-src 'self' 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'")
-	if r.Host != "localhost:18705" {
+	if r.Host != "localhost:18715" {
 		http.Error(w, "host", 421)
 		return
 	}
@@ -319,7 +331,28 @@ func (s *server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	json.NewEncoder(w).Encode(out)
 }
 func main() {
-	srv := http.Server{Addr: "127.0.0.1:18705", Handler: newServer(), ReadTimeout: 10 * time.Second, WriteTimeout: 20 * time.Second}
+	srv := http.Server{Addr: "127.0.0.1:18715", Handler: newServer(), ReadTimeout: 10 * time.Second, WriteTimeout: 20 * time.Second}
 	log.Print(origin)
 	log.Fatal(srv.ListenAndServe())
+}
+
+func (p pending) finish(credential []byte) (query.Signed, error) {
+	var a struct {
+		ID, RawID, Type string
+		Response        struct{ AuthenticatorData, ClientDataJSON, Signature protocol.URLEncodedBase64 }
+	}
+	if json.Unmarshal(credential, &a) != nil || a.Type != "public-key" || a.ID != stringID(p.meta.ID) || a.RawID != a.ID {
+		return query.Signed{}, errors.New("wrong credential")
+	}
+	r := a.Response
+	return p.payment.Finish(r.AuthenticatorData, r.ClientDataJSON, r.Signature)
+}
+
+func paymentRequest(pay wallet.SPCPayment, id []byte) *passkey.PaymentRequest {
+	return &passkey.PaymentRequest{
+		CredentialIDs: []string{stringID(id)}, Challenge: stringID(pay.Challenge),
+		RPID: "localhost", PayeeName: pay.PayeeName, Timeout: 90000,
+		Instrument: passkey.PaymentInstrument{DisplayName: pay.InstrumentName, Icon: pay.InstrumentIcon, IconMustBeShown: true},
+		Total:      passkey.PaymentAmount{Currency: pay.Currency, Value: pay.Value},
+	}
 }

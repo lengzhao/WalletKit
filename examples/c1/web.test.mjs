@@ -1,4 +1,4 @@
-// Simulated DOM and authenticator, actual app, vault, HTTP and chain.
+// Simulated DOM and authenticator, actual app,  HTTP and chain.
 import assert from 'node:assert/strict'
 import {randomBytes} from 'node:crypto'
 const base=process.argv[2]
@@ -10,8 +10,8 @@ let options,payment,aborted=true
 globalThis.fetch=async(path,init)=>{
   const body=JSON.parse(init.body)
   assert(!('password' in body || 'backup' in body))
-  const res=await send(base+path,{...init,headers:{...init.headers,Origin:'http://localhost:18705'}})
-  if(res.ok && path==='/register')options=(await res.clone().json()).options
+  const res=await send(base+path,{...init,headers:{...init.headers,Origin:'http://localhost:18715'}})
+  if(res.ok && ['/register','/login'].includes(path))options=(await res.clone().json()).options
   if(res.ok && path==='/prepare')payment=(await res.clone().json()).payment
   return res
 }
@@ -24,7 +24,7 @@ async function virtual(path,body){
   }
   return c
 }
-navigator.credentials={create:()=>virtual('/virtual-create',options)}
+navigator.credentials={create:()=>virtual('/virtual-create',options),get:()=>virtual('/virtual-get',options)}
 globalThis.PaymentRequest=class {
   constructor([method],details){
     assert.equal(method.supportedMethods,'secure-payment-confirmation')
@@ -36,21 +36,21 @@ globalThis.PaymentRequest=class {
     return {details:await virtual('/virtual-assert',payment),complete:async()=>{}}
   }
 }
+let meta
+globalThis.localStorage={getItem:()=>meta,setItem:(_,v)=>{meta=v}}
 await import('./app.mjs')
 async function click(id){
   await els[id].onclick()
   console.log(id,els.status.textContent)
 }
-const password=randomBytes(20).toString('hex')
-els.password.value=password
 await click('create')
 const address=els.address.textContent
 assert.match(address,/^[a-f0-9]{64}$/)
-els.password.value=password
+els.address.textContent=''
+await import('./app.mjs?reload')
 await click('restore')
 assert.equal(els.address.textContent,address)
-await click('register')
-assert.match(els.status.textContent,/已注册/)
+if(process.env.C1_WEB!=='1')process.exit(0)
 await click('fund')
 assert.ok(els.tx.value)
 async function settle(expected){
