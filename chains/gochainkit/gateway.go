@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/lengzhao/GoChainKit/model/system"
 	"io"
 	"net/http"
 	"strconv"
@@ -84,9 +85,9 @@ func (g *Gateway) do(ctx context.Context, method, path string, in, out any) erro
 func (g *Gateway) Platform(ctx context.Context) (*Platform, error) {
 	var in struct {
 		Platform   string `json:"platform"`
-		ShardCount uint32 `json:"shardCount"`
+		ShardCount uint64 `json:"shardCount"`
 		Shards     []struct {
-			ID        uint32 `json:"id"`
+			ID        uint64 `json:"id"`
 			Network   string `json:"network"`
 			Chain     string `json:"chain"`
 			Reachable bool   `json:"reachable"`
@@ -120,13 +121,13 @@ func (g *Gateway) Platform(ctx context.Context) (*Platform, error) {
 // AccountState is an account on one chain.
 type AccountState struct {
 	Address string `json:"address"`
-	Shard   uint32 `json:"shard"`
+	Shard   uint64 `json:"shard"`
 	Balance uint64 `json:"balance,string"`
 	Nonce   uint64 `json:"nonce,string"`
 }
 
 // Account reads address a on shard s.
-func (g *Gateway) Account(ctx context.Context, s uint32, a assetcap.Address) (AccountState, error) {
+func (g *Gateway) Account(ctx context.Context, s uint64, a assetcap.Address) (AccountState, error) {
 	var out AccountState
 	err := g.do(ctx, http.MethodGet, fmt.Sprintf("/v1/shards/%d/accounts/%s", s, hex.EncodeToString(a[:])), nil, &out)
 	out.Shard = s
@@ -161,7 +162,7 @@ type TxStatus struct {
 	Index   uint64 `json:"index,string"`
 }
 
-func (g *Gateway) Transaction(ctx context.Context, id string, s uint32) (TxStatus, error) {
+func (g *Gateway) Transaction(ctx context.Context, id string, s uint64) (TxStatus, error) {
 	var out TxStatus
 	err := g.do(ctx, http.MethodGet, "/v1/transactions/"+id+"?shard="+strconv.FormatUint(uint64(s), 10), nil, &out)
 	return out, err
@@ -170,7 +171,7 @@ func (g *Gateway) Transaction(ctx context.Context, id string, s uint32) (TxStatu
 // Receipt is a confirmed transaction's receipt on its executing shard.
 type Receipt struct {
 	ID       string           `json:"id"`
-	Shard    uint32           `json:"shard"`
+	Shard    uint64           `json:"shard"`
 	BlockID  string           `json:"blockId"`
 	Index    uint64           `json:"index,string"`
 	Transfer bool             `json:"transfer,omitempty"`
@@ -181,12 +182,7 @@ type Receipt struct {
 	Outbound *shardcap.Envelope `json:"outbound,omitempty"`
 }
 
-// receiptOutbound tags a cross-shard transfer receipt under the neighbor
-// protocol: the tag, then the encoded first-hop envelope (GoChainKit
-// model/account receiptEnvelope).
-const receiptOutbound uint8 = 6
-
-func (g *Gateway) Receipt(ctx context.Context, id string, s uint32) (Receipt, error) {
+func (g *Gateway) Receipt(ctx context.Context, id string, s uint64) (Receipt, error) {
 	var in struct {
 		ID      string `json:"id"`
 		Data    []byte `json:"data"`
@@ -197,18 +193,25 @@ func (g *Gateway) Receipt(ctx context.Context, id string, s uint32) (Receipt, er
 		return Receipt{}, err
 	}
 	out := Receipt{ID: in.ID, Shard: s, BlockID: in.BlockID, Index: in.Index}
-	if bytes.Equal(in.Data, account.TransferReceipt) {
-		out.Transfer = true
-	} else if len(in.Data) > 0 && in.Data[0] == receiptOutbound {
-		m, err := shardcap.DecodeEnvelope(in.Data[1:])
+	r, err := account.DecodeReceipt(in.Data)
+	if err != nil {
+		return out, err
+	}
+	out.Contract = &r
+	if len(r.Messages) > 0 {
+		p, err := g.Platform(ctx)
 		if err != nil {
-			return out, fmt.Errorf("gochainkit: cross-shard receipt for %s: %w", id, err)
+			return out, err
 		}
-		out.Outbound = &m
-	} else if r, err := account.DecodeReceipt(in.Data); err == nil {
-		out.Contract = &r
-	} else {
-		return out, fmt.Errorf("gochainkit: undecodable receipt for %s", id)
+		id, err := hex.DecodeString(p.Platform)
+		if err != nil || len(id) != 32 {
+			return out, errors.New("invalid platform")
+		}
+		ms, err := account.ReceiptMessages(in.Data, [32]byte(id))
+		if err != nil {
+			return out, err
+		}
+		out.Outbound = &ms[0]
 	}
 	return out, nil
 }
@@ -222,6 +225,9 @@ func (g *Gateway) Wait(ctx context.Context, s Signed) (Receipt, error) {
 			r, err := g.Receipt(ctx, s.ID, s.Shard)
 			if err != nil {
 				return r, err
+			}
+			if tx, e := s.Decode(); e == nil && tx.Kind == KindTransfer && r.Contract != nil && r.Contract.Status == account.StatusSuccess && r.Outbound == nil {
+				r.Transfer = true
 			}
 			return r, CheckReceipt(s, r)
 		}
@@ -253,15 +259,15 @@ func CheckReceipt(s Signed, r Receipt) error {
 		return errors.New("gochainkit: receipt without block")
 	}
 	switch t.Kind {
-	case account.KindTransfer:
-		if !r.Transfer {
+	case KindTransfer:
+		if !r.Transfer && (r.Contract == nil || r.Contract.Status != account.StatusSuccess || r.Outbound != nil) {
 			return errors.New("gochainkit: receipt kind does not match the transaction")
 		}
 		return nil
-	case account.KindXTransfer:
+	case KindXTransfer:
 		return checkOutbound(s, t, r.Outbound)
 	}
-	if r.Contract == nil || r.Transfer || r.Outbound != nil {
+	if r.Contract == nil || r.Transfer {
 		return errors.New("gochainkit: receipt kind does not match the transaction")
 	}
 	return nil
@@ -277,15 +283,23 @@ func checkOutbound(s Signed, t Tx, m *shardcap.Envelope) error {
 	if err != nil || len(id) != len(m.OriginTx) {
 		return errors.New("gochainkit: malformed transaction ID")
 	}
-	pay, err := shardcap.DecodeTransfer(m.Payload)
+	name, raw, err := system.Receiver(*m)
+	if err != nil || name != system.Receive {
+		return errors.New("invalid receiver")
+	}
+	pay, err := shardcap.DecodeTransfer(raw)
+	v, errTx := t.Transaction()
+	if errTx != nil {
+		return errTx
+	}
 	switch {
 	case err != nil:
 		return fmt.Errorf("gochainkit: cross-shard receipt payload: %w", err)
-	case m.Kind != shardcap.KindTransfer || m.Origin != s.Shard || !bytes.Equal(m.OriginTx[:], id):
+	case m.Seq != 0 || m.Origin != s.Shard || !bytes.Equal(m.OriginTx[:], id):
 		return errors.New("gochainkit: cross-shard receipt is for another transaction")
 	case t.DstShard == nil || m.Dst != *t.DstShard:
 		return errors.New("gochainkit: cross-shard receipt has another destination")
-	case pay.From != t.Sender() || pay.To != t.To || pay.Amount != t.Amount:
+	case pay.From != v.Sender() || pay.To != t.To || pay.Amount != assetcap.Units(t.Amount):
 		return errors.New("gochainkit: cross-shard receipt does not match sender, recipient or amount")
 	}
 	return nil

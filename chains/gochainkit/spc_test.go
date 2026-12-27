@@ -61,7 +61,7 @@ func TestSPCApprovesAccountV3Transfer(t *testing.T) {
 		t.Fatal(err)
 	}
 	ad := gochainkit.Adapter{P: n.p}
-	tx := gochainkit.Tx{Kind: account.KindXTransfer, Shard: account.ShardID(0), DstShard: account.ShardID(1), Nonce: 1, To: bob(), Amount: 50, Fee: 3}
+	tx := gochainkit.Tx{Kind: gochainkit.KindXTransfer, Shard: account.ShardID(2), DstShard: account.ShardID(1), Nonce: 1, To: bob(), Amount: 50, Fee: 3}
 
 	intent, err := ad.PaymentIntent(a, tx, display)
 	if err != nil {
@@ -69,7 +69,7 @@ func TestSPCApprovesAccountV3Transfer(t *testing.T) {
 	}
 	d := intent.Payment
 	if d.PayeeName != func() string { b := bob(); return hex.EncodeToString(b[:]) }() || len(d.PayeeName) != 64 || d.Value != "50" || d.Currency != "GCK" ||
-		d.InstrumentName != "GoChainKit shard 0 → shard 1 · fee 3 GCK · nonce 1" {
+		d.InstrumentName != "GoChainKit shard 2 → shard 1 · fee 3 GCK · nonce 1" {
 		t.Fatalf("display: %+v", d)
 	}
 	user1, _ := store.User(ctx, user)
@@ -86,7 +86,7 @@ func TestSPCApprovesAccountV3Transfer(t *testing.T) {
 		"payee":  func(m map[string]any) { m["payeeName"] = strings.Repeat("0", 64) },
 		"amount": func(m map[string]any) { m["total"] = map[string]any{"currency": "GCK", "value": "5"} },
 		"shards": func(m map[string]any) {
-			m["instrument"] = map[string]any{"displayName": "GoChainKit shard 0 → shard 0 · fee 3 GCK · nonce 1", "icon": display.Icon}
+			m["instrument"] = map[string]any{"displayName": "GoChainKit shard 2 → shard 2 · fee 3 GCK · nonce 1", "icon": display.Icon}
 		},
 	} {
 		if _, err := approve(edit); !errors.Is(err, walletkit.ErrUnauthorized) {
@@ -105,7 +105,7 @@ func TestSPCApprovesAccountV3Transfer(t *testing.T) {
 	for name, mod := range map[string]func(*gochainkit.Tx){
 		"recipient":  func(x *gochainkit.Tx) { x.To[0] ^= 1 },
 		"amount":     func(x *gochainkit.Tx) { x.Amount = 5000 },
-		"same-shard": func(x *gochainkit.Tx) { x.Kind, x.DstShard = account.KindTransfer, nil },
+		"same-shard": func(x *gochainkit.Tx) { x.Kind, x.DstShard = gochainkit.KindTransfer, nil },
 		"fee":        func(x *gochainkit.Tx) { x.Fee = 30 },
 	} {
 		bad := tx
@@ -118,7 +118,7 @@ func TestSPCApprovesAccountV3Transfer(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := n.admit(0, rawData(t, signed)); err != nil {
+	if _, err := n.admit(2, rawData(t, signed)); err != nil {
 		t.Fatalf("node rejected SPC-approved transaction: %v", err)
 	}
 	if _, err := gochainkit.Sign(ctx, n.p, a, tx, passkey.Guard[[]byte](signer, auth)); !errors.Is(err, walletkit.ErrUnauthorized) {
@@ -126,7 +126,7 @@ func TestSPCApprovesAccountV3Transfer(t *testing.T) {
 	}
 
 	// Contract calls cannot be shown as a payment.
-	call := gochainkit.Tx{Kind: account.KindCall, Shard: account.ShardID(0), Nonce: 2, To: bob(), GasLimit: 10, Fee: 10}
+	call := gochainkit.Tx{Kind: gochainkit.KindCall, Shard: account.ShardID(2), Nonce: 2, To: bob(), GasLimit: 10, Fee: 10}
 	if _, err := ad.PaymentIntent(a, call, display); err == nil {
 		t.Fatal("contract call accepted for SPC display")
 	}
@@ -147,14 +147,14 @@ func TestSPCPayeeTailAndAmounts(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	tx := gochainkit.Tx{Kind: account.KindXTransfer, Shard: account.ShardID(0), DstShard: account.ShardID(1), Nonce: 4, To: to, Amount: 1 << 53, Fee: 3}
+	tx := gochainkit.Tx{Kind: gochainkit.KindXTransfer, Shard: account.ShardID(2), DstShard: account.ShardID(1), Nonce: 4, To: to, Amount: 1 << 53, Fee: 3}
 	tail := display
 	tail.PayeeTail = 8
 	intent, err := ad.PaymentIntent(a, tx, tail)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if d := intent.Payment; d.PayeeName != distinct || d.InstrumentName != "to …9b4d7a51 · GoChainKit shard 0 → shard 1 · fee 3 GCK · nonce 4" {
+	if d := intent.Payment; d.PayeeName != distinct || d.InstrumentName != "to …9b4d7a51 · GoChainKit shard 2 → shard 1 · fee 3 GCK · nonce 4" {
 		t.Fatalf("display with tail: %+v", d)
 	}
 	for _, bad := range []int{-1, 65} {

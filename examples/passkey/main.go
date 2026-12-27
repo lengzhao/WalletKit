@@ -61,7 +61,9 @@ var page []byte
 const unit = "GCK"
 
 type server struct {
-	gateway *gochainkit.Gateway
+	publishMu    sync.Mutex
+	publications map[string]string
+	gateway      *gochainkit.Gateway
 
 	svc     *passkey.Service
 	store   *passkey.MemStore
@@ -85,7 +87,8 @@ type server struct {
 // the ceremony briefly so a replayed request reaches FinishAuthorization and
 // is rejected there, then they are swept.
 type ceremony struct {
-	result map[string]any // immutable snapshot for recovering a lost finish response
+	contract *gochainkit.Contract
+	result   map[string]any // immutable snapshot for recovering a lost finish response
 
 	platform   *gochainkit.Platform
 	purpose    string // "tx" | "add-passkey" | "revoke"
@@ -138,12 +141,12 @@ func main() {
 func newPlatform() (*gochainkit.Platform, []*account.Engine, error) {
 	pid := sha256.Sum256([]byte("walletkit-passkey-demo"))
 	p := &gochainkit.Platform{Platform: hex.EncodeToString(pid[:])}
-	fees := []account.FeeRule{{Transfer: 1, CrossTransfer: 3, GasPrice: 1}, {Transfer: 2, CrossTransfer: 5, GasPrice: 2}}
+	fees := []account.FeeRule{{GasPrice: assetcap.Units(5)}, {GasPrice: assetcap.Units(3)}}
 	var engines []*account.Engine
-	for i := range uint32(2) {
+	for i := uint64(1); i <= 2; i++ {
 		network := account.ShardNetwork(pid[:], i)
 		e, err := account.New(account.Config{Network: network, Signatures: gcked.Verifier{},
-			Shard: &account.ShardConfig{Platform: pid[:], ID: i, Count: 2}, Fees: account.FeeTable{fees[i]}})
+			Shard: &account.ShardConfig{Platform: pid[:], ID: i}, Fees: account.FeeTable{fees[i-1]}})
 		if err != nil {
 			return nil, nil, err
 		}
@@ -152,7 +155,7 @@ func newPlatform() (*gochainkit.Platform, []*account.Engine, error) {
 			return nil, nil, err
 		}
 		engines = append(engines, e)
-		p.Shards = append(p.Shards, gochainkit.Shard{ID: i, Network: network, Chain: hex.EncodeToString(chain[:]), Fees: fees[i]})
+		p.Shards = append(p.Shards, gochainkit.Shard{ID: i, Network: network, Chain: hex.EncodeToString(chain[:]), Fees: fees[i-1]})
 	}
 	return p, engines, nil
 }
@@ -205,7 +208,7 @@ func newConfiguredServer(ctx context.Context, rpID, origin string, cfg *onlineCo
 		return nil, err
 	}
 	s := &server{
-		gateway: gw, svc: svc, store: store, origin: origin, p: p, engines: engines, signer: gochainkit.KeystoreSigner{S: gs},
+		publications: map[string]string{}, gateway: gw, svc: svc, store: store, origin: origin, p: p, engines: engines, signer: gochainkit.KeystoreSigner{S: gs},
 		account: acct, userID: []byte("demo-user"), icon: iconPNG(),
 		spcCreds: map[string]bool{}, spcUsed: map[string]bool{}, pending: map[string]ceremony{},
 	}
@@ -222,6 +225,8 @@ func newConfiguredServer(ctx context.Context, rpID, origin string, cfg *onlineCo
 	})
 	mux.HandleFunc("GET /api/state", s.state)
 	mux.HandleFunc("GET /api/account", s.accountState)
+	mux.HandleFunc("GET /api/contract", s.contractDetail)
+	mux.HandleFunc("POST /api/contract", s.contractDetail)
 	mux.HandleFunc("GET /api/transaction", s.transactionState)
 	mux.HandleFunc("GET /api/operation", s.operationState)
 	mux.HandleFunc("POST /api/register/begin", s.registerBegin)
@@ -365,10 +370,15 @@ func (s *server) display(payeeTail int) gochainkit.Display {
 // explicit; the fee is the executing shard's quote and the nonce is assigned
 // by the server.
 type txRequest struct {
-	To     string  `json:"to"` // 64 hex characters
-	Amount uint64  `json:"amount"`
-	Shard  uint32  `json:"shard"`
-	Dst    *uint32 `json:"dst"`
+	Method   string
+	Gas      uint64
+	Params   []json.RawMessage
+	snapshot *gochainkit.Contract
+	Source   string  `json:"source"`
+	To       string  `json:"to"` // 64 hex characters
+	Amount   uint64  `json:"amount"`
+	Shard    uint64  `json:"shard"`
+	Dst      *uint64 `json:"dst"`
 	// PayeeTail repeats the recipient's last characters in the SPC
 	// instrument line (0 = off); see gochainkit.Display.PayeeTail.
 	PayeeTail int `json:"payeeTail"`
@@ -379,9 +389,9 @@ func makeTx(p *gochainkit.Platform, req txRequest) (gochainkit.Tx, error) {
 	if err != nil {
 		return gochainkit.Tx{}, err
 	}
-	t := gochainkit.Tx{Kind: account.KindTransfer, Shard: account.ShardID(req.Shard), To: to, Amount: req.Amount}
+	t := gochainkit.Tx{Kind: gochainkit.KindTransfer, Shard: account.ShardID(req.Shard), To: to, Amount: req.Amount}
 	if req.Dst != nil && *req.Dst != req.Shard {
-		t.Kind, t.DstShard = account.KindXTransfer, account.ShardID(*req.Dst)
+		t.Kind, t.DstShard = gochainkit.KindXTransfer, account.ShardID(*req.Dst)
 	}
 	if t.Fee, err = p.Quote(t); err != nil {
 		return gochainkit.Tx{}, err
@@ -406,13 +416,13 @@ func (s *server) buildTx(req txRequest) (gochainkit.Tx, error) {
 // assertion: there is no silent fallback.
 func (s *server) authorizeBegin(w http.ResponseWriter, r *http.Request) {
 	var req struct {
-		Shard      *uint32 `json:"shard"`
+		Shard      *uint64 `json:"shard"`
 		Purpose    string  `json:"purpose"`
 		Mode       string  `json:"mode"`
 		Credential string  `json:"credential"`
 		txRequest
 	}
-	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096)).Decode(&req); err != nil {
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 65536)).Decode(&req); err != nil {
 		fail(w, err)
 		return
 	}
@@ -420,7 +430,43 @@ func (s *server) authorizeBegin(w http.ResponseWriter, r *http.Request) {
 	switch req.Purpose {
 	case "add-passkey", "revoke":
 		c.spc = false
+	case "write":
+		if s.gateway == nil || req.Shard == nil || req.Mode != "webauthn" || req.Source != "" || req.Gas == 0 {
+			fail(w, errors.New("online write requires shard, gas and passkey"))
+			return
+		}
+		addr, err := gochainkit.ParseAddress(req.To)
+		if err != nil {
+			fail(w, err)
+			return
+		}
+		snap, err := s.gateway.Contract(r.Context(), *req.Shard, addr, "")
+		if err != nil {
+			fail(w, err)
+			return
+		}
+		c.contract = &snap
+		req.snapshot = c.contract
+		req.txRequest.Shard = *req.Shard
+		c.tx, c.platform, err = s.prepareOnline(r.Context(), req.txRequest)
+		if err != nil {
+			fail(w, err)
+			return
+		}
+	case "publish":
+		if s.gateway == nil || req.Shard == nil || req.Source == "" || req.Mode != "webauthn" {
+			fail(w, errors.New("online publication requires source, shard and passkey"))
+			return
+		}
+		req.txRequest.Shard = *req.Shard
+		var err error
+		c.tx, c.platform, err = s.prepareOnline(r.Context(), req.txRequest)
+		if err != nil {
+			fail(w, err)
+			return
+		}
 	case "tx":
+		req.Source = ""
 		if req.Shard == nil {
 			fail(w, errors.New("explicit executing shard required"))
 			return
@@ -567,14 +613,35 @@ func (s *server) authorizeFinish(w http.ResponseWriter, r *http.Request) {
 	if p == nil {
 		p = s.p
 	}
-	signed, err := gochainkit.Sign(r.Context(), p, s.account, c.tx, passkey.Guard[[]byte](s.signer, auth))
+	var signed gochainkit.Signed
+	if c.purpose == "write" {
+		signed, err = (gochainkit.Adapter{P: p}).SignReviewed(r.Context(), s.account, c.tx, c.contract, s.signer, auth)
+	} else if c.purpose == "publish" {
+		s.publishMu.Lock()
+		defer s.publishMu.Unlock()
+		key := fmt.Sprintf("%d/%x", *c.tx.Shard, sha256.Sum256(c.tx.Args))
+		if prior := s.publications[key]; prior != "" {
+			fail(w, fmt.Errorf("请先查询已有发布交易 %s", prior))
+			return
+		}
+		if err = s.gateway.CheckPublication(r.Context(), c.tx); err != nil {
+			fail(w, err)
+			return
+		}
+		signed, err = (gochainkit.Adapter{P: p}).SignPublication(r.Context(), s.account, c.tx, s.signer, auth)
+		if err == nil {
+			s.publications[key] = signed.ID
+		}
+	} else {
+		signed, err = gochainkit.Sign(r.Context(), p, s.account, c.tx, passkey.Guard[[]byte](s.signer, auth))
+	}
 	if err != nil {
 		fail(w, err)
 		return
 	}
 	data, _ := base64.StdEncoding.DecodeString(signed.Data)
 	if s.gateway == nil {
-		if _, err := s.engines[signed.Shard].DecodeTransaction(data); err != nil {
+		if _, err := s.engines[signed.Shard-1].DecodeTransaction(data); err != nil {
 			fail(w, fmt.Errorf("node rejected the signed transaction: %w", err))
 			return
 		}
@@ -664,6 +731,12 @@ func (s *server) intentFor(c ceremony, tamper string) (passkey.Intent, error) {
 	p := c.platform
 	if p == nil {
 		p = s.p
+	}
+	if c.purpose == "write" {
+		return gochainkit.Adapter{P: p}.ContractIntent(s.account, tx, c.contract)
+	}
+	if c.purpose == "publish" {
+		return gochainkit.Adapter{P: p}.PublishIntent(s.account, tx)
 	}
 	return gochainkit.Adapter{P: p}.PaymentIntent(s.account, tx, s.display(c.payeeTail))
 }

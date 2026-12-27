@@ -53,6 +53,14 @@
 <label>目的分片 <select id="dst"><option>0</option><option selected>1</option></select></label>
 <p class="muted">在线模式从执行分片查询 nonce 与手续费；准备后请核对执行链和分片。取消不会提交，提交超时须用交易 ID 查询。</p>
 
+<section id="contracts" hidden>
+<h3>我的合约 · <span id="contractNetwork"></span></h3>
+<div id="contractList" style="overflow-wrap:anywhere"></div>
+<label>合约地址 <input id="contractAddress" maxlength="64" size="46"></label>
+<label>备注 <input id="contractNote" maxlength="80"></label>
+<button id="contractSave">添加 / 更新备注</button><button id="contractRefresh">查询 / 刷新</button>
+<div id="contractDetail" aria-live="polite" style="overflow:auto"></div>
+</section>
 <h3>A. 普通 WebAuthn（对照组：弹窗不显示交易）</h3>
 <button id="tx">批准并签名</button>
 <button id="tamper">批准后服务端篡改金额（应 403）</button>
@@ -95,6 +103,18 @@
 <h2>日志</h2>
 <pre id="log"></pre>
 
+<section id="publication" hidden>
+<h2>源码合约 · 发布与跟踪</h2>
+<p>使用上方执行分片。只读函数标记 //vm:view，状态保存在 Object，禁止全局变量。最多 8192 字节。</p>
+<input id="sourceFile" type="file" accept=".go,.txt">
+<textarea id="sourceText" rows="8" style="width:100%" placeholder="粘贴 Go 源码" spellcheck="false"></textarea>
+<button id="previewPub">① 预览发布</button>
+<button id="signPub" disabled>② Passkey 确认签名并广播</button>
+<pre id="pubReview" style="white-space:pre-wrap;overflow-wrap:anywhere"></pre>
+<label>交易 ID <input id="pubID" size="64"></label>
+<button id="checkPub">恢复 / 刷新状态</button>
+<pre id="pubState" aria-live="polite"></pre>
+</section>
 <script>
 const $ = (id) => document.getElementById(id);
 const b64u = {
@@ -155,11 +175,194 @@ async function refreshAccount() {
       $("accountState").textContent = `分片 ${shard} 账户查询失败：${e.message}`;
   }
 }
+const contracts = (() => {
+  let sequence = 0, scope = "", entries = [];
+  const address = $("contractAddress"), note = $("contractNote"), detail = $("contractDetail");
+  function network() {
+    return state?.shards?.find(s => String(s.id) === $("shard").value);
+  }
+  function key() {
+    const s = network();
+    return JSON.stringify(["contracts-v1",state?.chain,s?.network,s?.chain,s?.id]);
+  }
+  function showError(e) {
+    detail.replaceChildren("操作失败：" + e.message);
+  }
+  function render() {
+    $("contractList").replaceChildren(...entries.map(item => {
+      const button = document.createElement("button");
+      button.textContent = (item.star ? "★ " : "") + item.note + " " + item.address;
+      button.onclick = () => {
+        address.value = item.address;
+        note.value = item.note;
+        void load();
+      };
+      return button;
+    }));
+  }
+  function save(next) {
+    localStorage.setItem(scope, JSON.stringify(next));
+    entries = next;
+    render();
+  }
+  function reset() {
+    ++sequence;
+    scope = key();
+    entries = [];
+    render();
+    note.value = "";
+    detail.replaceChildren();
+    const s = network();
+    $("contracts").hidden = state?.mode !== "online" || !s;
+    if ($("contracts").hidden) return;
+    $("contractNetwork").textContent = s.network + " · 分片 " + s.id;
+    try {
+      const saved = JSON.parse(localStorage.getItem(scope) || "[]");
+      if (!Array.isArray(saved) || !saved.every(x => x && /^[a-f0-9]{64}$/.test(x.address) &&
+          typeof x.note === "string" && typeof x.star === "boolean")) throw Error("本地合约列表格式错误");
+      entries = saved;
+      render();
+    } catch(e) { scope = ""; showError(e); return; }
+    if (address.value) {
+      note.value = entries.find(x => x.address === address.value)?.note || "";
+      void load();
+    }
+  }
+  function download(name, data) {
+    const button = document.createElement("button");
+    button.textContent = "下载 " + name;
+    button.onclick = () => {
+      try {
+        const bytes = Uint8Array.from(atob(data), c => c.charCodeAt(0));
+        const link = document.createElement("a");
+        link.href = URL.createObjectURL(new Blob([bytes]));
+        link.download = name;
+        setTimeout(() => URL.revokeObjectURL(link.href), 30000);
+        link.click();
+      } catch(e) { showError(e); }
+    };
+    return button;
+  }
+  function methodForm(f, params, current) {
+    const box=document.createElement("fieldset");
+    box.id="call-"+f.name;
+    function element(tag,text) {
+      const el=document.createElement(tag);
+      el.textContent=text;
+      box.append(el);
+      return el;
+    }
+    element("legend",f.name+(f.view?" · 免签读取":" · 签名写入"));
+    const fields=(f.inputs||[]).map((p,i)=>{
+      element("label",(p.name||"参数"+(i+1))+" ("+p.type+") ");
+      const input=element("input","");
+      input.placeholder="JSON 值";
+      return input;
+    });
+    element("label"," Gas 上限 ");
+    const gas=element("input","");
+    gas.value="100000";
+    const run=element("button",f.view?"读取":"预览写入");
+    const result=element("pre","");
+    run.onclick=async()=>{
+      run.disabled=true;
+      let id="";
+      try {
+        const limit=Number(gas.value);
+        if(!Number.isSafeInteger(limit)||limit<1) throw Error("Gas 须为正整数");
+        // Validate each JSON value separately and preserve large integer literals.
+        const args=fields.map(el=>{JSON.parse(el.value); return el.value});
+        const body={method:f.name,gas:limit,to:params.get("address"),shard:Number(params.get("shard")),purpose:"write",mode:"webauthn"};
+        const raw=JSON.stringify(body).slice(0,-1)+',"params":['+args.join(",")+']}';
+        if(f.view){
+          const out=await api("/api/contract?"+params,raw,true);
+          result.textContent="返回 "+out.value+" · Gas "+out.receipt.gasUsed+"\n区块 "+out.at;
+          return;
+        }
+        const b=await api("/api/authorize/begin",raw,true);
+        if(!current()||!confirm(b.summary))return;
+        const cred=await navigator.credentials.get(requestOptions(b.options));
+        if(!current())return;
+        const submitted=await api("/api/authorize/finish?ceremony="+encodeURIComponent(b.ceremony),credentialJSON(cred));
+        id=submitted.txID;
+        result.textContent=id+" · 等待确认";
+        for(let n=0;n<45 && current();n++){
+          await new Promise(resolve=>setTimeout(resolve,1500));
+          const out=await api("/api/transaction?id="+encodeURIComponent(id)+"&shard="+body.shard);
+          const r=out.receipt?.contract;
+          if(!r)continue;
+          result.textContent=[id,r.status==="success"?"成功":"已回滚 · "+r.status,
+            "Gas "+r.gasUsed+" · 手续费 "+r.fee+" · 退款 "+r.refund,
+            "事件 "+JSON.stringify(r.events||[],null,2),"区块 "+out.receipt.blockId].join("\n");
+          return;
+        }
+        throw Error("尚未确认，请按交易 ID 查询");
+      }catch(e){result.textContent=id+" "+e.message}
+      finally{run.disabled=false}
+    };
+    return box;
+  }
+  async function load(add = false) {
+    if (!scope || key() !== scope) return showError(Error("请重新加载当前网络的合约列表"));
+    const seq = ++sequence, s = network(), platform = state.chain;
+    const id = address.value.trim().toLowerCase();
+    address.value = id;
+    const current = () => seq === sequence && key() === scope && address.value === id;
+    detail.replaceChildren("正在核对源码与 ABI…");
+    try {
+      if (!/^[a-f0-9]{64}$/.test(id)) throw Error("地址须为 64 位十六进制");
+      const params = new URLSearchParams({platform,chain:s.chain,shard:s.id,address:id});
+      const d = await api("/api/contract?" + params);
+      if (!current()) return;
+      const m = d.contract;
+      if (d.platform !== platform || d.chain !== s.chain || d.shard !== s.id || m.address !== id)
+        throw Error("网络、分片或地址不符");
+      const old = entries.find(x => x.address === id);
+      if (add) save([...entries.filter(x => x !== old), {address:id,note:note.value,star:!!old?.star}]);
+      const status = {Pending:"已收录，编译中", Active:"已生效", Rejected:"编译拒绝，错误码 " + m.code};
+      const pre = document.createElement("pre");
+      pre.textContent = [
+        id, status[m.status], "发布交易 " + m.transaction, "发布者 " + m.publisher,
+        "收录高度 " + d.published + " · 当前高度 " + d.height,
+        "编译窗口 " + d.window + " · 固定结算高度 " + d.due,
+        "编译结果 " + (m.status === "Pending" ? "未结算" : "已结算") + " · 区块最终性未提供",
+        "锚点 " + d.at, "可用余额 " + d.balance + " GCK",
+        "源码 SHA-256 " + m.sourceHash, "ABI SHA-256 " + (m.abiHash || "暂不可用")
+      ].join("\n");
+      detail.replaceChildren(pre, download(id+".go",d.source));
+      if (d.abi) detail.append(download(id+".abi.json",d.abi));
+      if (m.status==="Active" && d.abi) {
+        const abi=JSON.parse(new TextDecoder().decode(Uint8Array.from(atob(d.abi), c=>c.charCodeAt(0))));
+        for(const f of abi.functions||[]) detail.append(methodForm(f,params,current));
+      }
+      if (old || add) {
+        const star = document.createElement("button");
+        star.textContent = old?.star ? "取消收藏" : "收藏";
+        star.onclick = () => {
+          try {
+            save(entries.map(x => x.address === id ? {...x,star:!x.star} : x));
+            star.textContent = entries.find(x => x.address === id).star ? "取消收藏" : "收藏";
+          } catch(e) { showError(e); }
+        };
+        detail.append(star);
+      }
+    } catch(e) { if (current()) showError(e); }
+  }
+  address.addEventListener("input", () => {
+    ++sequence;
+    note.value = entries.find(x => x.address === address.value.trim().toLowerCase())?.note || "";
+    detail.replaceChildren();
+  });
+  $("contractSave").onclick = () => load(true);
+  $("contractRefresh").onclick = () => load();
+  return {reset,load,sync(){ if (key() !== scope) reset(); }};
+})();
 function switchShard() {
   beginOp("切换执行分片");
   $("dst").value = $("shard").value;
   ++lookupSeq;
   $("txResult").textContent = "已切换分片。历史交易仍须按其原始执行分片查询。";
+  contracts.reset();
   void refreshAccount();
 }
 async function lookupTransaction() {
@@ -193,10 +396,11 @@ async function refresh() {
       $(id).replaceChildren(...options);
       $(id).value=String(state.shards[0].id);
     }
-    $("shard").dataset.loaded="1";
+    $("shard").dataset.loaded="1";loadPublication();
   }
   for (const id of ["tx", "tamper", "replay"]) $(id).disabled = state.mode === "online";
   $("lookup").disabled = state.mode !== "online";
+  contracts.reset();
   void refreshAccount();
   $("acct").textContent = state.account; $("chain").textContent = state.chain;
   const tb = $("creds").querySelector("tbody"); tb.innerHTML = "";
@@ -256,6 +460,7 @@ async function capabilities() {
     try { c.spcAvailability = await PaymentRequest.securePaymentConfirmationAvailability(); } catch (e) { c.spcAvailability = e.name; }
   } else c.spcAvailability = c.paymentRequest ? "API 不存在（旧版浏览器，只能实际调起判断）" : "不支持 Payment Request";
   state = await api("/api/state");
+  contracts.sync();
   c.spcCredentials = (state.credentials || []).filter(x => x.spc).length;
   return c;
 }
@@ -594,6 +799,98 @@ $("record").onclick = () => {
     勾选: { 完整地址: $("seeAddr").checked, 金额一致: $("seeAmount").checked, 单位GCK: $("seeUnit").checked, 分片手续费nonce: $("seeInstr").checked },
     备注: $("seeNote").value, ua: navigator.userAgent })}`);
 };
+// Publication uses a separate, non-payment WebAuthn ceremony.
+function initPublication(){
+ const source=$("sourceText"), shard=$("shard"), review=$("pubReview"), status=$("pubState");
+ const sign=$("signPub"), id=$("pubID"), preview=$("previewPub");
+ let draft, epoch=0, query=0, timer, busy=false, original;
+ const key=()=>JSON.stringify(["publish-v1",state.chain,state.gateway,state.account,shard.value]);
+ const invalidate=()=>{epoch++;draft=null;sign.disabled=true;review.textContent=""};
+ const stop=()=>{clearTimeout(timer);query++};
+ const retry=()=>{timer=setTimeout(restore,5000)};
+ async function restore(){
+   stop();
+   const n=query;
+   try{
+     const saved=JSON.parse(localStorage.getItem(key())||"{}");
+     if(!id.value && saved.ceremony){
+       const result=await api("/api/operation?ceremony="+encodeURIComponent(saved.ceremony));
+       if(query!==n)return;
+       if(!result.txID){status.textContent="广播结果未知，请勿重发";retry();return}
+       id.value=result.txID;
+     }
+     if(!id.value)return;
+     const tx=id.value.trim().toLowerCase();
+     if(!/^[a-f0-9]{64}$/.test(tx)){status.textContent="请输入 64 位十六进制交易 ID";return}
+     const r=await api("/api/transaction?publication=1&shard="+shard.value+"&id="+tx);
+     if(query!==n)return;
+     localStorage.setItem(key(),JSON.stringify({tx}));
+     const c=r.publication;
+     if(!c){
+       status.textContent="交易 "+r.transaction.status+(r.receipt?"\n"+JSON.stringify(r.receipt):"");
+       if(!r.receipt && r.transaction.status!=="rejected")retry();
+       return;
+     }
+     const reason=["","语法错误","类型错误","策略限制"][c.code]||"未知原因";
+     status.textContent=[c.status+" · "+c.address,"当前高度 "+r.height+" · 收录 "+c.published+" · 窗口 "+c.window+" · 结算 "+c.due,
+       c.status==="Rejected"?"拒绝 "+c.code+" · "+reason:c.status==="Pending"?"编译中，等待定高结算":"已激活"].join("\n");
+     if(c.status==="Pending")retry();
+   }catch(e){if(query===n){status.textContent="查询失败，保留记录，勿重发 · "+e.message;retry()}}
+ }
+ function load(){
+   invalidate();stop();status.textContent="";id.value="";
+   if(state?.mode!=="online")return;
+   $("publication").hidden=false;
+   try{id.value=JSON.parse(localStorage.getItem(key())||"{}").tx||"";void restore()}
+   catch(e){status.textContent=e.message}
+ }
+ source.oninput=()=>{original=undefined;invalidate()};
+ $("sourceFile").onchange=async e=>{
+   invalidate();source.value="";original=undefined;
+   const file=e.target.files[0], n=epoch;
+   if(!file)return;
+   try{
+     if(file.size>8192)throw Error("文件超过 8192 字节");
+     const text=new TextDecoder("utf-8",{fatal:true,ignoreBOM:true}).decode(await file.arrayBuffer());
+     if(epoch===n){original=text;source.value=text}
+   }catch(e){if(epoch===n)review.textContent=e.message}
+ };
+ preview.onclick=async()=>{
+   invalidate();
+   const n=epoch, text=original??source.value;
+   try{
+     const size=new TextEncoder().encode(text).length;
+     if(!size||size>8192)throw Error("源码应为 1 至 8192 字节");
+     const b=await api("/api/authorize/begin",{purpose:"publish",mode:"webauthn",shard:Number(shard.value),source:text});
+     if(epoch!==n)return;
+     review.textContent=size+" 字节 · 编译窗口默认 30 块，以收录后链上配置为准\n请核对下列内容，设备弹窗不显示源码\n"+b.summary;
+     draft=b;sign.disabled=false;
+   }catch(e){if(epoch===n)review.textContent=e.message}
+ };
+ sign.onclick=async()=>{
+   if(!draft||busy)return;
+   const b=draft,n=epoch,k=key();
+   draft=null;busy=true;sign.disabled=preview.disabled=shard.disabled=true;
+   try{
+     const cred=await navigator.credentials.get(requestOptions(b.options));
+     if(n!==epoch||k!==key())throw Error("输入已变更，请重新预览");
+     stop();id.value="";
+     localStorage.setItem(k,JSON.stringify({ceremony:b.ceremony}));
+     status.textContent="正在提交，请勿重发";
+     const out=await api("/api/authorize/finish?ceremony="+encodeURIComponent(b.ceremony),credentialJSON(cred));
+     localStorage.setItem(k,JSON.stringify({tx:out.txID}));
+     id.value=out.txID;void restore();
+   }catch(e){status.textContent=e.message+" · 如已授权请先恢复查询，勿重发"}
+   finally{busy=false;shard.disabled=preview.disabled=false}
+ };
+ id.oninput=()=>{stop();status.textContent=""};
+ $("checkPub").onclick=restore;
+ shard.addEventListener("change",load);
+ window.addEventListener?.("online",()=>{if(!busy)void restore()});
+ return load;
+}
+const loadPublication=initPublication();
+
 log(`origin ${location.origin}, ${navigator.userAgent}`);
 refresh().catch(e => log(`状态读取失败：${e.message}`, "err"));
 </script>

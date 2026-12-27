@@ -85,16 +85,17 @@ func (c *onlineConfig) connect(ctx context.Context) (*gochainkit.Gateway, *gocha
 type upstreamError struct{ err error }
 
 func (e *upstreamError) Error() string { return e.err.Error() }
-func remoteError(op string, s uint32, err error) error {
+func remoteError(op string, s uint64, err error) error {
 	return &upstreamError{fmt.Errorf("%s on shard %d: node unavailable or request failed: %w", op, s, err)}
 }
 
-func (s *server) queryShard(r *http.Request) (uint32, error) {
-	n, err := strconv.ParseUint(r.URL.Query().Get("shard"), 10, 32)
-	if err != nil || n >= uint64(len(s.p.Shards)) {
+func (s *server) queryShard(r *http.Request) (uint64, error) {
+	n, err := strconv.ParseUint(r.URL.Query().Get("shard"), 10, 64)
+	_, lookup := s.p.Chain(n)
+	if err != nil || lookup != nil {
 		return 0, errors.New("explicit valid shard is required")
 	}
-	return uint32(n), nil
+	return uint64(n), nil
 }
 func (s *server) accountState(w http.ResponseWriter, r *http.Request) {
 	shard, err := s.queryShard(r)
@@ -155,6 +156,12 @@ func (s *server) transactionState(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		out["receipt"] = receipt
+		if r.URL.Query().Get("publication") == "1" {
+			if err := s.publicationStatus(r, shard, id, receipt, out); err != nil {
+				fail(w, err)
+				return
+			}
+		}
 	}
 	reply(w, out)
 }
@@ -170,11 +177,14 @@ func (s *server) prepareOnline(ctx context.Context, req txRequest) (gochainkit.T
 		return gochainkit.Tx{}, nil, errors.New("gateway platform changed; restart wallet with intended network")
 	}
 	for i := range p.Shards {
-		if p.Shards[i].Chain != s.p.Shards[i].Chain || p.Shards[i].Network != s.p.Shards[i].Network {
+		if p.Shards[i].ID != s.p.Shards[i].ID || p.Shards[i].Chain != s.p.Shards[i].Chain || p.Shards[i].Network != s.p.Shards[i].Network {
 			return gochainkit.Tx{}, nil, errors.New("gateway chain changed; restart wallet with intended network")
 		}
 	}
-	t, err := makeTx(p, req)
+	var t gochainkit.Tx
+	if req.Source == "" && req.snapshot == nil {
+		t, err = makeTx(p, req)
+	}
 	if err != nil {
 		return t, nil, err
 	}
@@ -190,6 +200,20 @@ func (s *server) prepareOnline(ctx context.Context, req txRequest) (gochainkit.T
 		return t, nil, errors.New("account nonce exhausted")
 	}
 	t.Nonce = st.Nonce + 1
+	if req.snapshot != nil {
+		t, err = p.BuildCall(*req.snapshot, t.Nonce, req.Gas, req.Method, req.Params...)
+		if err != nil {
+			return t, nil, err
+		}
+	} else if req.Source != "" {
+		t, err = p.BuildPublish(req.Shard, t.Nonce, []byte(req.Source), publicationProfile())
+		if err == nil {
+			err = s.gateway.CheckPublication(ctx, t)
+		}
+		if err != nil {
+			return t, nil, err
+		}
+	}
 	if t.Amount > st.Balance || t.Fee > st.Balance-t.Amount {
 		return t, nil, errors.New("insufficient balance for amount and fee on executing shard")
 	}
@@ -219,4 +243,67 @@ func (s *server) operationState(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	reply(w, c.result)
+}
+
+func (s *server) contractDetail(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Cache-Control", "no-store")
+	id, err := s.queryShard(r)
+	if err != nil || s.gateway == nil {
+		fail(w, errors.New("online gateway and valid shard required"))
+		return
+	}
+	chain, _ := s.p.Chain(id)
+	domain := hex.EncodeToString([]byte(chain))
+	q := r.URL.Query()
+	if q.Get("chain") != domain || q.Get("platform") != s.p.ChainID() {
+		fail(w, errors.New("network changed, reload wallet"))
+		return
+	}
+	addr, err := gochainkit.ParseAddress(q.Get("address"))
+	if err != nil {
+		fail(w, err)
+		return
+	}
+	c, err := s.gateway.Contract(r.Context(), id, addr, "")
+	if err != nil {
+		if errors.Is(err, gochainkit.ErrContractNotFound) {
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusNotFound)
+			reply(w, map[string]string{"error": fmt.Sprintf("当前分片 %d 未部署该合约", id)})
+			return
+		}
+		fail(w, remoteError("contract", id, err))
+		return
+	}
+	m := c.Meta
+	if m.Window == 0 || m.Due <= m.Published || m.Due-m.Published != m.Window || c.Height < m.Published ||
+		!(m.Status == "Pending" && c.Height < m.Due || (m.Status == "Active" || m.Status == "Rejected") && c.Height >= m.Due) {
+		fail(w, errors.New("inconsistent contract settlement"))
+		return
+	}
+	if r.Method == http.MethodPost {
+		var in txRequest
+		if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 65536)).Decode(&in); err != nil {
+			fail(w, err)
+			return
+		}
+		v, receipt, err := s.gateway.Query(r.Context(), c, in.Gas, in.Method, in.Params...)
+		if err != nil {
+			fail(w, err)
+			return
+		}
+		raw, err := json.Marshal(v)
+		if err != nil {
+			fail(w, err)
+			return
+		}
+		reply(w, map[string]any{"at": c.At, "value": string(raw), "receipt": receipt})
+		return
+	}
+	balance, err := s.gateway.ContractBalance(r.Context(), c)
+	if err != nil {
+		fail(w, remoteError("contract balance", id, err))
+		return
+	}
+	reply(w, map[string]any{"platform": s.p.ChainID(), "chain": domain, "shard": id, "at": c.At, "height": fmt.Sprint(c.Height), "published": fmt.Sprint(m.Published), "due": fmt.Sprint(m.Due), "window": fmt.Sprint(m.Window), "balance": balance, "contract": m, "source": c.Source, "abi": []byte(c.ABI)})
 }

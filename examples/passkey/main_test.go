@@ -67,7 +67,7 @@ func TestDrillOverHTTP(t *testing.T) {
 		call(path, resp, want, nil)
 		return path, resp
 	}
-	tx := `{"purpose":"tx","to":"` + bob + `","amount":10,"shard":0,"dst":1}`
+	tx := `{"purpose":"tx","to":"` + bob + `","amount":10,"shard":2,"dst":1}`
 
 	phone := virtualauthn.New("localhost", origin)
 	register(phone, 200)
@@ -176,7 +176,7 @@ func TestSPCDrillOverHTTP(t *testing.T) {
 			Native map[string]string
 		}
 	}
-	tx := `{"purpose":"tx","mode":"spc","to":"` + bob + `","amount":9007199254740993,"shard":1,"dst":0}`
+	tx := `{"purpose":"tx","mode":"spc","to":"` + bob + `","amount":9007199254740993,"shard":1,"dst":2}`
 	start := func() begin {
 		var b begin
 		call("/api/authorize/begin", []byte(tx), 200, &b)
@@ -198,7 +198,7 @@ func TestSPCDrillOverHTTP(t *testing.T) {
 
 	b := start()
 	if b.SPC.PayeeName != bob || b.SPC.Total.Value != "9007199254740993" || b.SPC.Total.Currency != "GCK" ||
-		b.SPC.Instrument.DisplayName != "GoChainKit shard 1 → shard 0 · fee 5 GCK · nonce 1" || b.SPC.Instrument.Icon != origin+"/spc-icon.png" {
+		b.SPC.Instrument.DisplayName != "GoChainKit shard 1 → shard 2 · fee 5 GCK · nonce 1" || b.SPC.Instrument.Icon != origin+"/spc-icon.png" {
 		t.Fatalf("SPC request: %+v", b.SPC)
 	}
 	if b.TX.To != bob || b.TX.Native["payeeName"] != bob || b.TX.Amount != "9007199254740993" || b.TX.Fee != "5" {
@@ -288,10 +288,10 @@ func TestSPCAmountsAndPayeeTail(t *testing.T) {
 		amount, instrument string
 		tail               int
 	}{
-		{"9007199254740991", "to …9b4d7a51 · GoChainKit shard 0 → shard 1 · fee 3 GCK · nonce 1", 8},
-		{"9007199254740992", "to …0816c2e9b4d7a51 · GoChainKit shard 0 → shard 1 · fee 3 GCK · nonce 2", 15},
-		{"9007199254740993", "GoChainKit shard 0 → shard 1 · fee 3 GCK · nonce 3", 0},
-		{"18446744073709551612", "to …9b4d7a51 · GoChainKit shard 0 → shard 1 · fee 3 GCK · nonce 4", 8},
+		{"9007199254740991", "to …9b4d7a51 · GoChainKit shard 2 → shard 1 · fee 3 GCK · nonce 1", 8},
+		{"9007199254740992", "to …0816c2e9b4d7a51 · GoChainKit shard 2 → shard 1 · fee 3 GCK · nonce 2", 15},
+		{"9007199254740993", "GoChainKit shard 2 → shard 1 · fee 3 GCK · nonce 3", 0},
+		{"18446744073709551612", "to …9b4d7a51 · GoChainKit shard 2 → shard 1 · fee 3 GCK · nonce 4", 8},
 	} {
 		var b struct {
 			Ceremony string
@@ -301,7 +301,7 @@ func TestSPCAmountsAndPayeeTail(t *testing.T) {
 				Native     map[string]string
 			}
 		}
-		body := fmt.Sprintf(`{"purpose":"tx","mode":"spc","to":"%s","amount":%s,"shard":0,"dst":1,"payeeTail":%d}`, distinct, c.amount, c.tail)
+		body := fmt.Sprintf(`{"purpose":"tx","mode":"spc","to":"%s","amount":%s,"shard":2,"dst":1,"payeeTail":%d}`, distinct, c.amount, c.tail)
 		if code := post("/api/authorize/begin", body, &b); code != 200 {
 			t.Fatalf("begin %s: %d", c.amount, code)
 		}
@@ -326,7 +326,7 @@ func TestSPCAmountsAndPayeeTail(t *testing.T) {
 	}
 	// The tail length is bounded; an address of 64 hex characters has no
 	// 65-character tail.
-	if code := post("/api/authorize/begin", `{"purpose":"tx","mode":"spc","to":"`+distinct+`","amount":1,"shard":0,"dst":1,"payeeTail":65}`, nil); code != 400 {
+	if code := post("/api/authorize/begin", `{"purpose":"tx","mode":"spc","to":"`+distinct+`","amount":1,"shard":2,"dst":1,"payeeTail":65}`, nil); code != 400 {
 		t.Fatalf("payee tail 65: %d", code)
 	}
 }

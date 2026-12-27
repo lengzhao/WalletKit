@@ -80,18 +80,18 @@ func TestOnlineLiveWallet(t *testing.T) {
 	}
 	var network struct {
 		Shards []struct {
-			ID    uint32
+			ID    uint64
 			Nodes []struct{ API string }
 		}
 	}
 	if err := json.Unmarshal(nodeData, &network); err != nil {
 		t.Fatal(err)
 	}
-	query := func(s uint32) gochainkit.AccountState {
+	query := func(s uint64) gochainkit.AccountState {
 		t.Helper()
 		var st gochainkit.AccountState
 		call("GET", fmt.Sprintf("/api/account?shard=%d", s), nil, &st)
-		nodeURL := network.Shards[s].Nodes[0].API + "/v1/accounts/" + state.Account
+		nodeURL := network.Shards[s-1].Nodes[0].API + "/v1/accounts/" + state.Account
 		req, _ := http.NewRequestWithContext(ctx, "GET", nodeURL, nil)
 		response, e := http.DefaultClient.Do(req)
 		if e != nil {
@@ -113,7 +113,7 @@ func TestOnlineLiveWallet(t *testing.T) {
 		}
 		return st
 	}
-	for _, s := range []uint32{0, 1, 0} {
+	for _, s := range []uint64{2, 1, 2} {
 		evidence(fmt.Sprintf("switch/query shard %d matches node", s), query(s))
 	}
 	phone := virtualauthn.New("localhost", "http://localhost:8080")
@@ -123,14 +123,14 @@ func TestOnlineLiveWallet(t *testing.T) {
 	}
 	call("POST", "/api/register/begin", []byte(`{"spc":true}`), &reg)
 	call("POST", "/api/register/finish?spc=1&ceremony="+url.QueryEscape(reg.Ceremony), phone.Create(&reg.Options), nil)
-	for s := uint32(0); s < 2; s++ {
-		before := [2]gochainkit.AccountState{query(0), query(1)}
+	for s := uint64(1); s <= 2; s++ {
+		before := [3]gochainkit.AccountState{{}, query(1), query(2)}
 		req := []byte(fmt.Sprintf(`{"purpose":"tx","mode":"spc","to":"%s","amount":10,"shard":%d,"dst":%d}`, bob, s, s))
 		var b struct {
 			Ceremony string
 			SPC      passkey.PaymentRequest
 			TX       struct {
-				Shard uint32
+				Shard uint64
 				Nonce string
 				Fee   string
 			}
@@ -151,7 +151,7 @@ func TestOnlineLiveWallet(t *testing.T) {
 		assertion := phone.Assert("payment.get", ch, []byte("demo-user"), map[string]any{"payment": map[string]any{"rpId": b.SPC.RPID, "topOrigin": "http://localhost:8080", "payeeName": b.SPC.PayeeName, "total": b.SPC.Total, "instrument": b.SPC.Instrument}})
 		var result struct {
 			TxID              string
-			Shard             uint32
+			Shard             uint64
 			Submitted         bool
 			SubmissionUnknown bool
 		}
@@ -177,8 +177,8 @@ func TestOnlineLiveWallet(t *testing.T) {
 			t.Fatal("confirmed without receipt")
 		}
 		evidence(fmt.Sprintf("wallet status/receipt shard %d", s), status)
-		after := [2]gochainkit.AccountState{query(0), query(1)}
-		if after[s].Nonce != before[s].Nonce+1 || after[1-s] != before[1-s] || after[s].Balance >= before[s].Balance {
+		after := [3]gochainkit.AccountState{{}, query(1), query(2)}
+		if after[s].Nonce != before[s].Nonce+1 || after[3-s] != before[3-s] || after[s].Balance >= before[s].Balance {
 			t.Fatalf("shard isolation before=%+v after=%+v", before, after)
 		}
 		evidence(fmt.Sprintf("post-submit node comparison shard %d", s), after)

@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/lengzhao/GoChainKit/common/wirecodec"
 	"os"
 	"testing"
 	"time"
@@ -72,7 +73,7 @@ func TestLiveNetwork(t *testing.T) {
 	to := bob()
 	record(t, "platform", map[string]any{"platform": p.Platform, "shards": p.Shards, "account": a.Address})
 
-	state := func(s uint32, who [32]byte) gochainkit.AccountState {
+	state := func(s uint64, who [32]byte) gochainkit.AccountState {
 		t.Helper()
 		st, err := gw.Account(ctx, s, who)
 		if err != nil {
@@ -87,9 +88,10 @@ func TestLiveNetwork(t *testing.T) {
 	send := func(name string, tx gochainkit.Tx, sign walletkit.Signer[[]byte]) gochainkit.Signed {
 		t.Helper()
 		s := *tx.Shard
-		before := make([]gochainkit.AccountState, len(p.Shards))
-		for i := range p.Shards {
-			before[i] = state(uint32(i), addr)
+		before := make(map[uint64]gochainkit.AccountState)
+		for _, sh := range p.Shards {
+			i := sh.ID
+			before[i] = state(uint64(i), addr)
 		}
 		tx.Nonce = before[s].Nonce + 1
 		if tx.Fee, err = p.Quote(tx); err != nil {
@@ -99,7 +101,7 @@ func TestLiveNetwork(t *testing.T) {
 		if err != nil {
 			t.Fatalf("%s: sign: %v", name, err)
 		}
-		other := (s + 1) % uint32(len(p.Shards))
+		other := 3 - s
 		for field, v := range map[string]any{"Shard": other, "Fee": tx.Fee + 1, "Nonce": tx.Nonce + 1, "Amount": tx.Amount + 1} {
 			forged := tamper(t, signed, field, v)
 			_, err := gw.Submit(ctx, forged)
@@ -117,13 +119,15 @@ func TestLiveNetwork(t *testing.T) {
 		if err != nil {
 			t.Fatalf("%s: receipt: %v", name, err)
 		}
-		after := make([]gochainkit.AccountState, len(p.Shards))
-		for i := range p.Shards {
-			after[i] = state(uint32(i), addr)
+		after := make(map[uint64]gochainkit.AccountState)
+		for _, sh := range p.Shards {
+			i := sh.ID
+			after[i] = state(uint64(i), addr)
 		}
-		for i := range p.Shards {
+		for _, sh := range p.Shards {
+			i := sh.ID
 			wantBal, wantNonce := before[i].Balance, before[i].Nonce
-			if uint32(i) == s {
+			if uint64(i) == s {
 				wantBal, wantNonce = wantBal-tx.Amount-tx.Fee, wantNonce+1
 			}
 			if after[i].Balance != wantBal || after[i].Nonce != wantNonce {
@@ -136,7 +140,7 @@ func TestLiveNetwork(t *testing.T) {
 	}
 
 	// 1. Transfer on shard 1, keystore signer, no passkey.
-	first := send("transfer shard 1", gochainkit.Tx{Kind: account.KindTransfer, Shard: account.ShardID(1), To: to, Amount: 100}, signer)
+	first := send("transfer shard 1", gochainkit.Tx{Kind: gochainkit.KindTransfer, Shard: account.ShardID(1), To: to, Amount: 100}, signer)
 
 	// Resubmitting the confirmed transaction does not execute it again.
 	if adm, err := gw.Submit(ctx, first); err == nil && adm.Status != "confirmed" {
@@ -147,7 +151,7 @@ func TestLiveNetwork(t *testing.T) {
 	}
 	record(t, "resubmission not re-executed", map[string]any{"id": first.ID})
 
-	// 2. Passkey-approved transfer on shard 0.
+	// 2. Passkey-approved transfer on shard 2.
 	c := &clock{time.Now()}
 	ps := passkey.NewMemStore()
 	svc, err := passkey.New(passkey.Config{RPID: rpID, RPDisplayName: "WalletKit", RPOrigins: []string{origin}, Now: c.now}, ps)
@@ -164,8 +168,8 @@ func TestLiveNetwork(t *testing.T) {
 	if _, err := svc.FinishRegistration(ctx, rid, dev.Create(ropts)); err != nil {
 		t.Fatal(err)
 	}
-	tx := gochainkit.Tx{Kind: account.KindTransfer, Shard: account.ShardID(0), To: to, Amount: 70}
-	tx.Nonce = state(0, addr).Nonce + 1
+	tx := gochainkit.Tx{Kind: gochainkit.KindTransfer, Shard: account.ShardID(2), To: to, Amount: 70}
+	tx.Nonce = state(2, addr).Nonce + 1
 	if tx.Fee, err = p.Quote(tx); err != nil {
 		t.Fatal(err)
 	}
@@ -173,7 +177,7 @@ func TestLiveNetwork(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	intent := passkey.Intent{ChainID: a.ChainID, Account: a.Address, Payload: payload, Summary: fmt.Sprintf("Send %d on shard 0, fee %d", tx.Amount, tx.Fee)}
+	intent := passkey.Intent{ChainID: a.ChainID, Account: a.Address, Payload: payload, Summary: fmt.Sprintf("Send %d on shard 2, fee %d", tx.Amount, tx.Fee)}
 	u, _ := ps.User(ctx, user)
 	cid, copts, err := svc.BeginAuthorization(ctx, u, intent)
 	if err != nil {
@@ -190,27 +194,57 @@ func TestLiveNetwork(t *testing.T) {
 		t.Fatalf("passkey approval reused for another shard: %v", err)
 	}
 	record(t, "passkey approval refused for shard 1", nil)
-	send("passkey-approved transfer shard 0", tx, passkey.Guard[[]byte](signer, auth))
+	send("passkey-approved transfer shard 2", tx, passkey.Guard[[]byte](signer, auth))
 	if _, err := gochainkit.Sign(ctx, p, a, tx, passkey.Guard[[]byte](signer, auth)); !errors.Is(err, walletkit.ErrUnauthorized) {
 		t.Fatalf("passkey approval used twice: %v", err)
 	}
 	record(t, "passkey approval single use", nil)
 
-	// 3. Cross-shard transfer 0 -> 1: charged and receipted on shard 0. The
+	// 3. Cross-shard transfer 2 -> 1: charged and receipted on shard 2. The
 	// destination credit is not asserted: arrival bound to the transaction
 	// needs GoChainKit S6 (tracked separately).
-	send("cross-shard 0->1 (source receipt only)", gochainkit.Tx{Kind: account.KindXTransfer, Shard: account.ShardID(0), DstShard: account.ShardID(1), To: to, Amount: 30}, signer)
+	send("cross-shard 2->1 (source receipt only)", gochainkit.Tx{Kind: gochainkit.KindXTransfer, Shard: account.ShardID(2), DstShard: account.ShardID(1), To: to, Amount: 30}, signer)
 }
 
 func tamper(t *testing.T, s gochainkit.Signed, field string, v any) gochainkit.Signed {
 	t.Helper()
-	data, _ := base64.StdEncoding.DecodeString(s.Data)
-	var m map[string]any
-	if err := json.Unmarshal(data, &m); err != nil {
+	tx, err := s.Decode()
+	if err != nil {
 		t.Fatal(err)
 	}
-	m[field] = v
-	data, _ = json.Marshal(m)
+	n, _ := v.(uint64)
+	if i, ok := v.(int); ok {
+		n = uint64(i)
+	}
+	switch field {
+	case "Fee":
+		tx.Fee = n
+	case "Amount":
+		tx.Amount = n
+	case "Shard":
+		tx.Shard = &n
+		if v == nil {
+			tx.Shard = nil
+		}
+	case "DstShard":
+		tx.DstShard = &n
+		if v == nil {
+			tx.DstShard = nil
+			tx.Kind = gochainkit.KindTransfer
+		}
+	case "Nonce":
+		tx.Nonce = n
+	default:
+		t.Fatal(field)
+	}
+	raw, err := tx.Transaction()
+	if err != nil {
+		t.Fatal(err)
+	}
+	data, err := wirecodec.Marshal(raw)
+	if err != nil {
+		t.Fatal(err)
+	}
 	s.Data = base64.StdEncoding.EncodeToString(data)
 	return s
 }

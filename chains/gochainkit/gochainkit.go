@@ -1,4 +1,4 @@
-// Package gochainkit signs GoChainKit account v3 transactions with WalletKit.
+// Package gochainkit signs GoChainKit account v1 transactions with WalletKit.
 //
 // It reuses GoChainKit itself rather than re-implementing it: the transaction
 // type, canonical encoding, signing domain and transaction ID come from
@@ -7,12 +7,12 @@
 // the nodes use. This package lives in its own module so the WalletKit core
 // never depends on GoChainKit, and GoChainKit never imports WalletKit.
 //
-// Every shard of a platform is an independent chain (account v3): one key
+// Every shard of a platform is an independent chain (account v1): one key
 // holds an independent account on each, and every transaction names its
 // executing chain explicitly in Transaction.Shard, which the signature covers
-// together with DstShard, Fee and Nonce under that chain's ID:
+// together with the call, MaxFee and Nonce under that chain's ID:
 //
-//	Domain{Chain: ShardChainID(shard), Purpose: "account/tx", Version: "3"}
+//	Domain{Chain: ShardChainID(shard), Purpose: "account/tx", Version: "1"}
 //
 // The signing bytes handed to a walletkit.Signer (and, optionally, approved
 // with a passkey) are an envelope of that domain and the canonical payload,
@@ -27,10 +27,10 @@ import (
 	"encoding/base64"
 	"encoding/binary"
 	"encoding/hex"
-	"encoding/json"
 	"errors"
 	"fmt"
-	"math/bits"
+	shardcap "github.com/lengzhao/GoChainKit/cap/shard"
+	"github.com/lengzhao/GoChainKit/common/wirecodec"
 
 	walletkit "github.com/lengzhao/WalletKit"
 
@@ -40,10 +40,6 @@ import (
 	gcked "github.com/lengzhao/GoChainKit/keystore/ed25519"
 	"github.com/lengzhao/GoChainKit/model/account"
 )
-
-// Tx is the GoChainKit account v3 transaction. Shard must be set explicitly
-// (account.ShardID(k)); it is never defaulted.
-type Tx = account.Transaction
 
 // Account is a GoChainKit account: ChainID is PlatformChainID(platform),
 // Address the hex account address, Key the Ed25519 public key. The same
@@ -61,7 +57,7 @@ type Platform struct {
 
 // Shard is one chain of the platform.
 type Shard struct {
-	ID      uint32          `json:"id"`
+	ID      uint64          `json:"id"`
 	Network string          `json:"network"`
 	Chain   string          `json:"chain"` // hex ShardChainID: the signing domain
 	Fees    account.FeeRule `json:"fees"`  // fee table entry in force
@@ -76,7 +72,7 @@ func (p *Platform) Check() error {
 		return errors.New("gochainkit: empty platform")
 	}
 	for i, s := range p.Shards {
-		if s.ID != uint32(i) || s.Network == "" {
+		if s.ID == 0 || i > 0 && s.ID <= p.Shards[i-1].ID || s.Network == "" {
 			return fmt.Errorf("gochainkit: shard %d incomplete", i)
 		}
 		if c, err := hex.DecodeString(s.Chain); err != nil || len(c) == 0 {
@@ -86,22 +82,32 @@ func (p *Platform) Check() error {
 	return nil
 }
 
-func (p *Platform) shard(v *uint32, field string) (uint32, error) {
+func (p *Platform) shard(v *uint64, field string) (uint64, error) {
 	if v == nil {
 		return 0, fmt.Errorf("gochainkit: %s required: every transaction names its chain explicitly", field)
 	}
-	if int(*v) >= len(p.Shards) {
-		return 0, fmt.Errorf("gochainkit: %s %d not in platform (shards 0..%d)", field, *v, len(p.Shards)-1)
+	if _, err := p.entry(*v); err == nil {
+		return *v, nil
 	}
-	return *v, nil
+	return 0, fmt.Errorf("gochainkit: %s %d not in platform", field, *v)
 }
-
-// Chain returns the ShardChainID of shard s, the chain of its signing domain.
-func (p *Platform) Chain(s uint32) (core.ID, error) {
-	if int(s) >= len(p.Shards) {
-		return "", fmt.Errorf("gochainkit: shard %d not in platform", s)
+func (p *Platform) entry(id uint64) (Shard, error) {
+	if p == nil || id == 0 {
+		return Shard{}, errors.New("invalid platform or zero shard")
 	}
-	c, err := hex.DecodeString(p.Shards[s].Chain)
+	for _, x := range p.Shards {
+		if x.ID == id {
+			return x, nil
+		}
+	}
+	return Shard{}, fmt.Errorf("shard %d not in platform", id)
+}
+func (p *Platform) Chain(s uint64) (core.ID, error) {
+	x, err := p.entry(s)
+	if err != nil {
+		return "", err
+	}
+	c, err := hex.DecodeString(x.Chain)
 	if err != nil || len(c) == 0 {
 		return "", fmt.Errorf("gochainkit: shard %d chain ID missing", s)
 	}
@@ -112,28 +118,28 @@ func (p *Platform) Chain(s uint32) (core.ID, error) {
 // or cross-shard minimum, or GasLimit × gas price for contracts. Only the
 // executing chain charges.
 func (p *Platform) Quote(t Tx) (uint64, error) {
-	s, err := p.shard(t.Shard, "Shard")
+	if t.Shard == nil {
+		return 0, errors.New("Shard required")
+	}
+	x, err := p.entry(*t.Shard)
 	if err != nil {
 		return 0, err
 	}
-	f := p.Shards[s].Fees
-	switch t.Kind {
-	case account.KindTransfer:
-		return f.Transfer, nil
-	case account.KindXTransfer:
-		return f.CrossTransfer, nil
-	case account.KindDeploy, account.KindCall:
-		price := f.GasPrice
-		if price == 0 {
-			price = account.DefaultGasSchedule.GasPrice
-		}
-		hi, lo := bits.Mul64(t.GasLimit, price)
-		if hi != 0 {
-			return 0, errors.New("gochainkit: gas × gas price overflows")
-		}
-		return lo, nil
+	f := x.Fees
+	v, err := t.Transaction()
+	if err != nil {
+		return 0, err
 	}
-	return 0, fmt.Errorf("gochainkit: no quote for kind %d", t.Kind)
+	cost, err := account.MinimumFee(v, f, account.DefaultGasSchedule.GasPrice)
+	if err != nil {
+		return 0, err
+	}
+	n, ok := cost.Uint64()
+	if !ok {
+		return 0, errors.New("fee exceeds uint64")
+	}
+	return n, nil
+
 }
 
 // NewAccount returns the platform account of an account public key.
@@ -147,7 +153,7 @@ func (p *Platform) NewAccount(key ed25519.PublicKey) (Account, error) {
 // Address is the hex account address of key (sha256 of the key), the same on
 // every shard.
 func Address(key ed25519.PublicKey) string {
-	a := Tx{PublicKey: key}.Sender()
+	a := account.Transaction{PublicKey: key}.Sender()
 	return hex.EncodeToString(a[:])
 }
 
@@ -162,7 +168,7 @@ func ParseAddress(s string) (assetcap.Address, error) {
 	return a, nil
 }
 
-// Adapter implements walletkit.Adapter for account v3 transactions on p.
+// Adapter implements walletkit.Adapter for account v1 transactions on p.
 type Adapter struct{ P *Platform }
 
 var _ walletkit.Adapter[Tx, ed25519.PublicKey, []byte] = Adapter{}
@@ -192,6 +198,9 @@ func (ad Adapter) prepare(a Account, t Tx) (signcap.Domain, []byte, error) {
 			return signcap.Domain{}, nil, err
 		}
 	}
+	if t.DstShard != nil && *t.DstShard != shard && !shardcap.Adjacent(shard, *t.DstShard) {
+		return signcap.Domain{}, nil, errors.New("destination must be adjacent")
+	}
 	quote, err := p.Quote(t)
 	if err != nil {
 		return signcap.Domain{}, nil, err
@@ -218,6 +227,9 @@ func (ad Adapter) prepare(a Account, t Tx) (signcap.Domain, []byte, error) {
 // canonical payload. A passkey approving these bytes approves the chain, the
 // shards, the fee and the nonce.
 func (ad Adapter) SigningBytes(a Account, t Tx) ([]byte, error) {
+	if t.Kind == KindCall || t.Kind == KindPublish {
+		return nil, fmt.Errorf("%w: use SignContract", walletkit.ErrUnauthorized)
+	}
 	d, payload, err := ad.prepare(a, t)
 	if err != nil {
 		return nil, err
@@ -273,7 +285,7 @@ func decodeEnvelope(b []byte) (signcap.Domain, []byte, error) {
 
 // KeystoreSigner adapts a GoChainKit signer (keystore/signer over an
 // encrypted keystore, or any signcap.Signer) to walletkit.Signer. It signs
-// only account v3 transaction envelopes produced by Adapter; the private key
+// only account v1 transaction envelopes produced by Adapter; the private key
 // stays inside the GoChainKit signer.
 type KeystoreSigner struct{ S signcap.Signer }
 
@@ -305,11 +317,11 @@ func (p *Platform) KeystoreAccount(ctx context.Context, s signcap.Signer) (Accou
 }
 
 // Signed is a signed transaction ready for submission: Data is the canonical
-// JSON (base64) that nodes decode, ID the hex chain-bound transaction ID.
+// CBOR (base64) that nodes decode, ID the hex chain-bound transaction ID.
 type Signed struct {
 	ID       string  `json:"id"`
-	Shard    uint32  `json:"shard"`
-	DstShard *uint32 `json:"dstShard,omitempty"`
+	Shard    uint64  `json:"shard"`
+	DstShard *uint64 `json:"dstShard,omitempty"`
 	Nonce    uint64  `json:"nonce"`
 	Fee      uint64  `json:"fee"`
 	Amount   uint64  `json:"amount,omitempty"`
@@ -324,11 +336,15 @@ func (ad Adapter) Seal(a Account, t Tx, sig []byte) (Signed, error) {
 	}
 	chain, _ := ad.P.Chain(*t.Shard)
 	t.PublicKey, t.Signature = bytes.Clone(a.Key), bytes.Clone(sig)
-	w, err := account.Wrap(t, chain)
+	v, err := t.Transaction()
 	if err != nil {
 		return Signed{}, err
 	}
-	data, err := json.Marshal(t)
+	w, err := account.Wrap(v, chain)
+	if err != nil {
+		return Signed{}, err
+	}
+	data, err := wirecodec.Marshal(v)
 	if err != nil {
 		return Signed{}, err
 	}
@@ -354,9 +370,9 @@ func (s Signed) Decode() (Tx, error) {
 	if err != nil {
 		return Tx{}, err
 	}
-	var t Tx
-	if err := json.Unmarshal(data, &t); err != nil {
+	var t account.Transaction
+	if err := wirecodec.Unmarshal(data, &t); err != nil {
 		return Tx{}, err
 	}
-	return t, nil
+	return fromWire(t)
 }

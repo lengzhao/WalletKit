@@ -1,0 +1,30 @@
+# 源码合约钱包
+
+使用 GoChainKit v0.1.0 和 VM v0.2.0。在 WalletKit 根目录执行下列命令。开发网配置见 [GoChainKit 启动文档](https://github.com/lengzhao/GoChainKit/blob/v0.1.0/docs/source-shardnet.md)。
+
+    export GOWORK=off
+    for dir in . chains/gochainkit examples/passkey; do
+        (cd "$dir" && go test ./... && go vet ./...) || exit 1
+    done
+    (cd chains/gochainkit && go test -v -count=1 -run TestSourceCLI)
+    (cd chains/gochainkit && GCK_WORKER=$(docker image inspect gck-r2-worker --format '{{.Id}}') sh integration.sh)
+
+最后一项使用 Python 3 和 开发网的本地编译镜像，通过 Go overlay 在双分片测试中用钱包构造并签名发布交易，再经真实网关读取详情、源码、ABI 和 Read。链目录保持原样。
+
+1. 从可信的协议配置取得 account.SourceConfig，用 Preview(source, cfg) 预览地址。源码按原始字节处理。用 Gateway.Platform 获取分片费表，用 Platform.BuildPublish(shard, nonce, source, cfg) 获取交易和 Fee。窗口由链决定，默认 30 块。
+2. 使用下方 SignContract、Gateway.Submit、Gateway.Wait。发布回执只说明交易执行结果。用 Gateway.Contract(ctx, shard, addr, "") 获取最新状态，后续读取固定在返回的 At。仅 Active 可交互。状态进展时重新获取快照，遇到未知锚点显式报错。
+3. 只读使用 Gateway.Query(ctx, snapshot, gas, name, params...)。写入使用 Platform.BuildCall(snapshot, nonce, gas, name, params...) 后签名提交。Gas 由调用方指定，Fee 为上限。通过 snapshot.Function(name) 的 Decode 解码成功回执的 Output。
+4. 参数逐个传 json.RawMessage。64 位整数推荐十进制字符串，字节切片用 base64，结构体按 ABI 字段传对象。钱包 Fee、Amount 和账户余额上限为 uint64，超出时返回错误。分片使用非零 uint64 ID。
+
+Tx 为钱包意图，Transaction() 返回链原生交易。签名域为 account/tx v1，提交数据为 base64 编码的规范 CBOR。可信网关负责快照真实性，摘要核对无法替代共识证明。
+
+### 专用签名确认
+
+用 Platform.KeystoreAccount 取得 Ed25519 账户。发布时 snapshot 传 nil，写入时传 Gateway.Contract 返回的可信 Active 快照指针。可在 Write 上设置 tx.Allowance，再调用 Platform.Quote 核对最低费用。交互终端示例
+
+    ad := gochainkit.Adapter{P: platform}
+    signed, err := ad.SignContract(ctx, owner, &tx, snapshot,
+        gochainkit.KeystoreSigner{S: signer}, gochainkit.TerminalPrompt(os.Stdin, os.Stdout))
+    if err != nil { return err }
+
+仅成功后提交 signed。终端输入本次随机码批准，其他输入取消。自定义 ContractPrompt 必须完整展示传入文本，每次取得明确批准才返回 nil。串行处理编辑和签名，内容变化后重新发起。通用 Sign、SPC 和仅有浏览器凭据的账户不支持合约签名。网关超时先按 signed.ID 查证。
