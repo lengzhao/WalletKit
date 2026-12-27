@@ -4,12 +4,9 @@ import (
 	"bytes"
 	"context"
 	"crypto/rand"
-	"encoding/json"
 	"fmt"
 	"io"
 
-	abi "github.com/lengzhao/GoChainKit/common/contractabi"
-	"github.com/lengzhao/GoChainKit/model/account"
 	"github.com/lengzhao/WalletKit"
 	"github.com/lengzhao/WalletKit/passkey"
 )
@@ -84,52 +81,15 @@ func (ad Adapter) review(a Account, t Tx, c *Contract) (string, []byte, error) {
 	sh, _ := ad.P.entry(*t.Shard)
 	fee, _ := ad.P.Quote(t)
 	header := fmt.Sprintf("Network %q\nPlatform %s\nShard %d\nDomain %x / %s / %s\nAccount %s\nKey %x\nNonce %d\nTarget %x\nMethod %q\nAllowance %s\nGasLimit %d\nMinimumFee %d\nMaxFee %d\nSigning SHA256 %s\n", sh.Network, a.ChainID, *t.Shard, []byte(d.Chain), d.Purpose, d.Version, a.Address, []byte(a.Key), t.Nonce, t.To, t.Method, t.Allowance.String(), t.GasLimit, fee, t.Fee, digest(b))
-	switch t.Kind {
-	case KindPublish:
-		pub, e := account.DecodePublish(t.Args)
-		if e != nil || c != nil {
-			return "", nil, deny
-		}
-		return "Publish\n" + header + fmt.Sprintf("Address %x\nSource SHA256 %s\nVersion %d\nCompiler %x\nRuntime %x\nSource %q", pub.Address(), digest(pub.Source), pub.Version, pub.Compiler, pub.Runtime, pub.Source), b, nil
-	case KindCall:
-		if c == nil || c.Shard != *t.Shard || c.At == "" || digest(c.Source) != c.Meta.SourceHash {
-			return "", nil, deny
-		}
-		compiler, e1 := ParseAddress(c.Meta.Compiler)
-		runtime, e2 := ParseAddress(c.Meta.Runtime)
-		addr, e := Preview(c.Source, account.SourceConfig{Compiler: compiler, Runtime: runtime})
-		if e1 != nil || e2 != nil || e != nil || addr != t.To || fmt.Sprintf("%x", addr) != c.Meta.Address {
-			return "", nil, deny
-		}
-		f, e := c.Function(t.Method)
-		if e != nil || f.View {
-			return "", nil, deny
-		}
-		raw, e := abi.DecodeArgs(t.Args)
-		if e != nil || len(raw.Args) != len(f.Inputs) {
-			return "", nil, deny
-		}
-		params := make([]json.RawMessage, len(raw.Args))
-		for i, arg := range raw.Args {
-			decoder := abi.Function{Outputs: f.Inputs[i : i+1]}
-			v, e := decoder.Decode(arg.Data)
-			if e != nil {
-				return "", nil, e
-			}
-			params[i], e = json.Marshal(v)
-			if e != nil {
-				return "", nil, e
-			}
-		}
-		encoded, e := f.Encode(params)
-		if e != nil || !bytes.Equal(encoded, t.Args) {
-			return "", nil, deny
-		}
-		inputs, _ := json.Marshal(f.Inputs)
-		values, _ := json.Marshal(params)
-		return "Write\n" + header + fmt.Sprintf("Anchor %q\nSource SHA256 %s\nCompiler %x\nRuntime %x\nABI SHA256 %s\nInputs %s\nParameters %s", c.At, c.Meta.SourceHash, compiler, runtime, c.Meta.ABIHash, inputs, values), b, nil
+	reviewer, ok := t.operation().(contractReview)
+	if !ok {
+		return "", nil, deny
 	}
-	return "", nil, deny
+	text, err := reviewer.review(t, c, header)
+	if err != nil {
+		return "", nil, err
+	}
+	return text, b, nil
 }
 
 // PublishIntent binds the full W02 review to a non-payment passkey assertion.
@@ -139,6 +99,7 @@ func (ad Adapter) PublishIntent(a Account, t Tx) (passkey.Intent, error) {
 	}
 	return ad.ContractIntent(a, t, nil)
 }
+
 func (ad Adapter) ContractIntent(a Account, t Tx, c *Contract) (passkey.Intent, error) {
 	review, b, e := ad.review(a, t, c)
 	return passkey.Intent{ChainID: a.ChainID, Account: a.Address, Summary: review, Payload: b}, e
@@ -150,6 +111,7 @@ func (ad Adapter) SignPublication(ctx context.Context, a Account, t Tx, k Keysto
 	}
 	return ad.SignReviewed(ctx, a, t, nil, k, auth)
 }
+
 func (ad Adapter) SignReviewed(ctx context.Context, a Account, t Tx, c *Contract, k KeystoreSigner, auth *passkey.Authorization) (Signed, error) {
 	if k.S == nil || auth == nil || auth.SPC {
 		return Signed{}, walletkit.ErrUnauthorized
@@ -167,29 +129,4 @@ func (ad Adapter) SignReviewed(ctx context.Context, a Account, t Tx, c *Contract
 		return Signed{}, e
 	}
 	return ad.Seal(a, t, sig)
-}
-
-// CheckPublication only treats a missing contract record as an available address.
-// A missing ABI or source at an existing address must never enable a retry.
-func (g *Gateway) CheckPublication(ctx context.Context, t Tx) error {
-	if t.Kind != KindPublish || t.Shard == nil {
-		return walletkit.ErrUnauthorized
-	}
-	pub, err := account.DecodePublish(t.Args)
-	if err != nil {
-		return err
-	}
-	addr := pub.Address()
-	var c Contract
-	path := fmt.Sprintf("/v1/shards/%d/contracts/%x", *t.Shard, addr[:])
-	if err = g.do(ctx, "GET", path, nil, &c); err != nil {
-		if api, ok := err.(*APIError); ok && api.Status == 404 && api.Code == "not_found" {
-			return nil
-		}
-		return err
-	}
-	if c.At == "" || c.Meta.Address != fmt.Sprintf("%x", addr[:]) {
-		return fmt.Errorf("contract address or anchor mismatch")
-	}
-	return fmt.Errorf("合约已存在 %s，交易 %s，结算高度 %d，拒绝码 %d", c.Meta.Status, c.Meta.Transaction, c.Meta.Due, c.Meta.Code)
 }

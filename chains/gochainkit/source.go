@@ -15,31 +15,6 @@ import (
 	"github.com/lengzhao/GoChainKit/model/account"
 )
 
-func Preview(source []byte, cfg account.SourceConfig) (asset.Address, error) {
-	c, e := account.PublishCall(source, cfg.Compiler, cfg.Runtime, 1)
-	if e != nil {
-		return asset.Address{}, e
-	}
-	pub, e := account.DecodePublish(c.Args)
-	if e != nil {
-		return asset.Address{}, e
-	}
-	return pub.Address(), nil
-}
-func (p *Platform) BuildPublish(shard, nonce uint64, source []byte, cfg account.SourceConfig) (Tx, error) {
-	if cfg.Window != nil && *cfg.Window == 0 {
-		return Tx{}, errors.New("zero compile window")
-	}
-	gas, e := cfg.PublishGas(uint64(len(source)))
-	if e != nil {
-		return Tx{}, e
-	}
-	c, e := account.PublishCall(source, cfg.Compiler, cfg.Runtime, gas)
-	if e != nil {
-		return Tx{}, e
-	}
-	return p.build(shard, nonce, KindPublish, c)
-}
 func (p *Platform) build(shard, nonce uint64, kind int, c account.Call) (Tx, error) {
 	if nonce == 0 {
 		return Tx{}, errors.New("nonce required")
@@ -124,6 +99,7 @@ func (g *Gateway) Contract(ctx context.Context, shard uint64, address asset.Addr
 	}
 	return out, nil
 }
+
 func (c Contract) Function(name string) (abi.Function, error) {
 	var a struct {
 		Version   int
@@ -142,27 +118,7 @@ func (c Contract) Function(name string) (abi.Function, error) {
 	}
 	return abi.Function{}, fmt.Errorf("unknown method %q", name)
 }
-func (p *Platform) BuildCall(c Contract, nonce, gas uint64, name string, params ...json.RawMessage) (Tx, error) {
-	f, e := c.Function(name)
-	if e != nil {
-		return Tx{}, e
-	}
-	if c.At == "" {
-		return Tx{}, errors.New("missing contract anchor")
-	}
-	if f.View {
-		return Tx{}, errors.New("use Query for view")
-	}
-	addr, e := ParseAddress(c.Meta.Address)
-	if e != nil {
-		return Tx{}, e
-	}
-	args, e := f.Encode(params)
-	if e != nil {
-		return Tx{}, e
-	}
-	return p.build(c.Shard, nonce, KindCall, account.Call{Contract: addr, Method: name, Args: args, GasLimit: gas})
-}
+
 func (g *Gateway) Query(ctx context.Context, c Contract, gas uint64, name string, params ...json.RawMessage) (any, q.Receipt, error) {
 	var out struct {
 		At     string

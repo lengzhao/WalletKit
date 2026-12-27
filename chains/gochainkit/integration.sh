@@ -4,6 +4,19 @@ set -eu
 : "${GCK_WORKER:?set local worker image ID}"
 dir=$(go list -f '{{.Dir}}' github.com/lengzhao/GoChainKit/model/account)
 tmp=$(mktemp -d)
+trap 'rm -rf "$tmp"' EXIT
+# Go forbids overlays under GOMODCACHE. Keep the pinned version and
+# run the fixture in a temporary workspace without editing cached sources.
+case "$dir" in
+    "$(go env GOMODCACHE)"/*)
+        chain=$(go list -m -f '{{.Dir}}' github.com/lengzhao/GoChainKit)
+        cp -R "$chain" "$tmp/chain"
+        chmod -R u+w "$tmp/chain"
+        export GOWORK="$tmp/go.work"
+        go work init . "$tmp/chain"
+        dir="$tmp/chain/model/account"
+        ;;
+esac
 python3 - "$dir/source_gateway_test.go" "$tmp" <<'PY'
 import sys,json,pathlib
 src=pathlib.Path(sys.argv[1])

@@ -39,6 +39,7 @@ import (
 	"github.com/lengzhao/GoChainKit/core"
 	gcked "github.com/lengzhao/GoChainKit/keystore/ed25519"
 	"github.com/lengzhao/GoChainKit/model/account"
+	accountwallet "github.com/lengzhao/GoChainKit/wallet/account"
 )
 
 // Account is a GoChainKit account: ChainID is PlatformChainID(platform),
@@ -227,7 +228,7 @@ func (ad Adapter) prepare(a Account, t Tx) (signcap.Domain, []byte, error) {
 // canonical payload. A passkey approving these bytes approves the chain, the
 // shards, the fee and the nonce.
 func (ad Adapter) SigningBytes(a Account, t Tx) ([]byte, error) {
-	if t.Kind == KindCall || t.Kind == KindPublish {
+	if !t.payment() {
 		return nil, fmt.Errorf("%w: use SignContract", walletkit.ErrUnauthorized)
 	}
 	d, payload, err := ad.prepare(a, t)
@@ -366,12 +367,24 @@ func Sign(ctx context.Context, p *Platform, a Account, t Tx, signer walletkit.Si
 
 // Decode returns the transaction of a signed submission.
 func (s Signed) Decode() (Tx, error) {
-	data, err := base64.StdEncoding.DecodeString(s.Data)
-	if err != nil {
-		return Tx{}, err
+	// A wire-only submission (e.g. a node receiving POST /transactions)
+	// has no external routing assertion. Decode its shard from the bytes.
+	if s.Shard == 0 {
+		raw, err := base64.StdEncoding.DecodeString(s.Data)
+		if err != nil {
+			return Tx{}, err
+		}
+		var v account.Transaction
+		if err := wirecodec.Unmarshal(raw, &v); err != nil {
+			return Tx{}, err
+		}
+		if v.Shard == nil || *v.Shard == 0 {
+			return Tx{}, errors.New("signed transaction: shard required")
+		}
+		return fromWire(v)
 	}
-	var t account.Transaction
-	if err := wirecodec.Unmarshal(data, &t); err != nil {
+	t, err := accountwallet.DecodeSigned(s.submission())
+	if err != nil {
 		return Tx{}, err
 	}
 	return fromWire(t)

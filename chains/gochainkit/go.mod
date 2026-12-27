@@ -14,7 +14,7 @@ require (
 	github.com/google/uuid v1.6.0 // indirect
 	github.com/holiman/uint256 v1.3.2 // indirect
 	github.com/lengzhao/binary v0.4.0 // indirect
-	github.com/lengzhao/vm v0.2.0 // indirect
+	github.com/lengzhao/vm v0.3.0 // indirect
 	github.com/philhofer/fwd v1.2.0 // indirect
 	github.com/tetratelabs/wazero v1.12.0 // indirect
 	github.com/tinylib/msgp v1.6.4 // indirect
@@ -25,7 +25,7 @@ require (
 )
 
 require (
-	github.com/lengzhao/GoChainKit v0.1.0
+	github.com/lengzhao/GoChainKit v0.2.0
 	github.com/lengzhao/pluginkit v0.2.1 // indirect
 )
 

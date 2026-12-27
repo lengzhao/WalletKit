@@ -76,6 +76,7 @@ func TestOnlineWallet(t *testing.T) {
 		case strings.Contains(r.URL.Path, "/accounts/"):
 			var s uint64
 			fmt.Sscanf(r.URL.Path, "/v1/shards/%d/accounts/", &s)
+			w.Header().Set("X-Shard", strconv.FormatUint(s, 10))
 			parts := strings.Split(r.URL.Path, "/")
 			reply(w, gochainkit.AccountState{Address: parts[len(parts)-1], Balance: balances[s], Nonce: nonces[s]})
 		case r.Method == "POST" && r.URL.Path == "/v1/transactions":
