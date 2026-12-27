@@ -47,9 +47,9 @@ trap cleanup EXIT
 echo "== build"
 (cd "$GOCHAINKIT_SRC" && go build -o "$DIR/bin/" ./cmd/gochainkit ./cmd/gochainkit-shard)
 
-echo "== network: 2 shards × $VALIDATORS members (fees: shard 0 1/3, shard 1 2/5)"
+echo "== network: 2 shards × $VALIDATORS members (gas prices: shard 1 = 1, shard 2 = 2)"
 "$NET" init --shards 2 --validators "$VALIDATORS" --accounts 2 --genesis-delay 6s --delay-seconds 4 \
-	--fee 0:1:3:1 --fee 1:2:5:2 --p2p-port "$P2P_PORT" --api-port "$API_PORT"
+	--fee 1:1 --fee 2:2 --follow-api-port "${FOLLOW_API_PORT:-50100}" --follow-p2p-port "${FOLLOW_P2P_PORT:-51100}" --p2p-port "$P2P_PORT" --api-port "$API_PORT"
 "$NET" start
 "$DIR/bin/gochainkit-shard" gateway --network "$DIR/net/network.json" --listen "$GATEWAY" >"$DIR/gateway.log" 2>&1 &
 gw=$!

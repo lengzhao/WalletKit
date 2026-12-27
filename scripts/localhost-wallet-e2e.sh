@@ -22,7 +22,7 @@ cleanup() {
 trap cleanup EXIT
 (cd "$GOCHAINKIT_SRC" && go build -o "$DIR/bin/" ./cmd/gochainkit ./cmd/gochainkit-shard)
 bash "$NET" init --shards 2 --validators 1 --accounts 2 --genesis-delay 6s --delay-seconds 4 \
- --fee 0:1:3:1 --fee 1:2:5:2 --p2p-port "${P2P_PORT:-48300}" --api-port "${API_PORT:-48100}"
+ --fee 1:1 --fee 2:2 --follow-api-port "${FOLLOW_API_PORT:-50100}" --follow-p2p-port "${FOLLOW_P2P_PORT:-51100}" --p2p-port "${P2P_PORT:-48300}" --api-port "${API_PORT:-48100}"
 bash "$NET" start
 BASE="http://127.0.0.1:${GATEWAY_PORT:-48999}"
 nohup "$DIR/bin/gochainkit-shard" gateway --network "$DIR/net/network.json" --listen "127.0.0.1:${GATEWAY_PORT:-48999}" >"$DIR/gateway.log" 2>&1 &

@@ -55,7 +55,11 @@ func (t Tx) Transaction() (account.Transaction, error) {
 		return account.Transaction{}, errors.New("invalid kind")
 	}
 	v, e := account.NewCall(t.Shard, t.Nonce, asset.Units(t.Fee), c)
-	if t.Kind == KindCall {
+	// Match the native wallet: the system contract may debit exactly
+	// the amount shown for this cross-shard transfer.
+	if t.Kind == KindXTransfer {
+		v.Allowance = asset.Units(t.Amount)
+	} else if t.Kind == KindCall {
 		v.Allowance = t.Allowance
 	}
 	v.PublicKey = t.PublicKey
@@ -71,7 +75,7 @@ func (t Tx) SigningPayload() ([]byte, error) {
 }
 func fromWire(v account.Transaction) (Tx, error) {
 	fee, ok := v.MaxFee.Uint64()
-	if !ok || (!v.Allowance.IsZero() && (v.IsTransfer() || v.CrossTransfer() || v.IsPublish())) {
+	if !ok || (!v.Allowance.IsZero() && (v.IsTransfer() || v.IsPublish())) {
 		return Tx{}, errors.New("unsupported fee or allowance")
 	}
 	t := Tx{Allowance: v.Allowance, Shard: v.Shard, Nonce: v.Nonce, Fee: fee, PublicKey: v.PublicKey, Signature: v.Signature, Kind: KindCall, To: v.Contract, Method: v.Method, Args: v.Args, GasLimit: v.GasLimit}
@@ -90,6 +94,10 @@ func fromWire(v account.Transaction) (Tx, error) {
 			t.To = a.To
 			t.Amount, ok = a.Amount.Uint64()
 		case *system.TransferArgs:
+			if v.Allowance != a.Amount {
+				return Tx{}, errors.New("cross-shard allowance must match transfer amount")
+			}
+			t.Allowance = asset.Amount{} // derived from Amount when re-encoding
 			t.Kind = KindXTransfer
 			t.To = a.To
 			t.DstShard = &a.DstShard

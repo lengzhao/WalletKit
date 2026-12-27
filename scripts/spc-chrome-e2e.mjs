@@ -81,10 +81,10 @@ if (!go.ok?.spc) { failed++; console.log("FAIL  prepared confirmation not SPC");
 // for the current inputs: edits, other requests, failed re-preparation and
 // out-of-order responses all void a prepared transaction before any dialog.
 const take = "(() => { const p = prepared; prepared = null; return confirmSpc(p); })()";
-const setTx = (to, amt) => `($('to').value = '${to}', $('amount').value = '${amt}', $('shard').value = '0', $('dst').value = '1', $('payeeTail').value = '8')`;
+const setTx = (to, amt) => `($('to').value = '${to}', $('amount').value = '${amt}', $('shard').value = '1', $('dst').value = '2', $('payeeTail').value = '8')`;
 const finished = async () => (await run("  signCount (dialog not reached?)", "api('/api/state').then(s => s.credentials.map(c => c.signCount).join(','))", "ok")).ok;
 for (const [field, edit] of [["amount", "$('amount').value = '11'"], ["to", `$('to').value = '${"b0".repeat(32)}'`],
-  ["shard", "$('shard').value = '1'"], ["dst", "$('dst').value = '0'"], ["payeeTail", "$('payeeTail').value = '16'"]]) {
+  ["shard", "$('shard').value = '2'"], ["dst", "$('dst').value = '1'"], ["payeeTail", "$('payeeTail').value = '16'"]]) {
   const before = await finished();
   const v = await run(`prepare A, edit ${field}, confirm`, `(${setTx(distinct, 10)}, prepareSpc('0')).then(p => { prepared = p; ${edit}; return ${take}; })`, "准备快照与当前输入不一致");
   const after = await finished();

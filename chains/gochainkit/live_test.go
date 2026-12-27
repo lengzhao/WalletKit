@@ -222,10 +222,8 @@ func tamper(t *testing.T, s gochainkit.Signed, field string, v any) gochainkit.S
 	case "Amount":
 		tx.Amount = n
 	case "Shard":
-		tx.Shard = &n
-		if v == nil {
-			tx.Shard = nil
-		}
+		// Change the envelope after construction so a two-shard route
+		// is checked by the node, not rejected by the wallet builder.
 	case "DstShard":
 		tx.DstShard = &n
 		if v == nil {
@@ -240,6 +238,12 @@ func tamper(t *testing.T, s gochainkit.Signed, field string, v any) gochainkit.S
 	raw, err := tx.Transaction()
 	if err != nil {
 		t.Fatal(err)
+	}
+	if field == "Shard" {
+		raw.Shard = &n
+		if v == nil {
+			raw.Shard = nil
+		}
 	}
 	data, err := wirecodec.Marshal(raw)
 	if err != nil {

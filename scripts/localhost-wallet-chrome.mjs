@@ -20,7 +20,7 @@ try{
  await send('WebAuthn.enable');await send('WebAuthn.addVirtualAuthenticator',{options:{protocol:'ctap2',ctap2Version:'ctap2_1',transport:'internal',hasResidentKey:true,hasUserVerification:true,isUserVerified:true,automaticPresenceSimulation:true}});
  const state=await run('browser online state',`api('/api/state')`);check(state.mode==='online','not online');
  await run('register browser SPC credential','register(true)');
- for(const shard of [0,1]){
+ for(const shard of [1,2]){
   await run(`select shard ${shard}`,`(async()=>{$('shard').value='${shard}';switchShard();await refreshAccount();return $('accountState').textContent})()`);
   const before=await run(`before shard ${shard}`,`api('/api/account?shard=${shard}')`);
   await send('Page.setSPCTransactionMode',{mode:'autoReject'});
