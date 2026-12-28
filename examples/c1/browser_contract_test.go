@@ -91,6 +91,10 @@ if(JSON.stringify(seen)===JSON.stringify([[id,2],[id,2],[id,4]]))document.title=
 
 func runChromePage(t *testing.T, title, script string) {
 	t.Helper()
+	runChromeRoute(t, title, script, "/#wallet")
+}
+func runChromeRoute(t *testing.T, title, script, route string) {
+	t.Helper()
 	chrome := os.Getenv("C1_TEST_CHROME")
 	if chrome == "" {
 		t.Skip("set C1_TEST_CHROME to Chrome executable")
@@ -98,6 +102,10 @@ func runChromePage(t *testing.T, title, script string) {
 	html, _ := files.ReadFile("index.html")
 	app, _ := files.ReadFile("app.mjs")
 	h := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasPrefix(r.URL.Path, "/explorer/") {
+			fmt.Fprintf(w, `<header>old</header><h1>%s</h1><form action="/search"><input name="q" value="42"></form><a href="/block/%064d">block</a><a href="http://localhost:18725/#send/%064d">send</a><form method="post" action="/contracts?at=1"><input name="method" value="Read"></form><output>%s</output>`, r.URL.RequestURI(), 1, 2, r.PostFormValue("method"))
+			return
+		}
 		if r.URL.Path == "/app.mjs" {
 			w.Header().Set("Content-Type", "text/javascript")
 			w.Write(app)
@@ -110,9 +118,9 @@ func runChromePage(t *testing.T, title, script string) {
 	defer h.Close()
 	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
 	defer cancel()
-	out, e := exec.CommandContext(ctx, chrome, "--headless=new", "--user-data-dir="+t.TempDir(), "--no-first-run", "--disable-background-networking", "--dump-dom", "--virtual-time-budget=3000", h.URL).Output()
+	out, e := exec.CommandContext(ctx, chrome, "--headless=new", "--user-data-dir="+t.TempDir(), "--no-first-run", "--disable-background-networking", "--dump-dom", "--virtual-time-budget=3000", h.URL+route).Output()
 	if e != nil || !strings.Contains(string(out), "<title>"+title+"</title>") {
-		t.Fatal("Chrome check failed", title, e)
+		t.Fatal("Chrome check failed", title, e, string(out[:min(320, len(out))]))
 	}
 	t.Log(title)
 }
@@ -197,4 +205,30 @@ for(const op of ["CALL","PUBLISH","DEPLOY"]){
 }
 if(seen.join()==="/inspect,/view,/prepare,/cancel,/prepare,/cancel,/prepare,/cancel")document.title="PASS wallet links"
 `)
+}
+
+func TestChromeExplorerHome(t *testing.T) {
+	runChromeRoute(t, "PASS explorer home", `
+const root=$("chain").shadowRoot
+const waitFor=async check=>{for(let i=0;i<100;i++){if(check())return;await new Promise(r=>setTimeout(r,10))}document.title="timeout "+location.hash+" "+root.textContent.slice(-70);throw Error("timeout")}
+await waitFor(()=>root.querySelector('h1'))
+if(!$("wallet").hidden||document.querySelector("iframe")||root.querySelector("header"))throw Error("home")
+root.querySelector("form").requestSubmit()
+await waitFor(()=>root.querySelector("h1")?.textContent==="/explorer/search?q=42")
+root.querySelector("a").click()
+await waitFor(()=>root.querySelector("h1")?.textContent.startsWith("/explorer/block/"))
+$("contractsNav").click()
+await waitFor(()=>root.querySelector("h1")?.textContent==="/explorer/contracts")
+root.querySelector('form[method=post]').requestSubmit()
+await waitFor(()=>root.querySelector("output")?.textContent==="Read")
+token="test"
+root.querySelector(".wallet").click()
+await waitFor(()=>!$("wallet").hidden&&$("to").value.endsWith("2"))
+$("amount").value="12"
+$("overviewNav").click()
+await waitFor(()=>$("wallet").hidden)
+$("walletNav").click()
+await waitFor(()=>!$("wallet").hidden)
+if($("amount").value==="12"&&$("walletNav").getAttribute("aria-current")==="page")document.title="PASS explorer home"
+`, "/")
 }

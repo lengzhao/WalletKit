@@ -449,23 +449,96 @@ if(browser){
   action('copy',async()=>{await navigator.clipboard.writeText($('address').textContent);return '已复制收款地址'})
 }
 
-// Only the public route crosses origins. Keep wallet state in this document.
+// Keep the wallet mounted while switching between public pages.
 if(browser){
-  const origin='http://localhost:18727'
-  const frame=$('chain')
-  const valid=path=>typeof path==='string' && /^\/(?:tx\/[a-f0-9]{64}|address\/[a-f0-9]{64}|block\/[a-f0-9]+|search\?q=[^#]*|contracts(?:\?[^#]*)?)?$/i.test(path)
-  function route(){
-    const path=location.hash.startsWith('#explorer/')?location.hash.slice(9):''
-    frame.hidden=!valid(path)
-    $('wallet').hidden=!frame.hidden
-    if(!frame.hidden)frame.src=origin+path
-    else handoff()
+  const chain=$('chain'), root=chain.attachShadow({mode:'open'})
+  const style=document.createElement('style')
+  style.textContent=`
+    a{color:var(--blue);font-weight:600;text-decoration:none}a:hover{text-decoration:underline}
+    section,form{display:flex;gap:12px;flex-wrap:wrap;margin:18px 0;align-items:center}
+    article,section div{background:white;border:1px solid var(--line);padding:18px;border-radius:16px;margin:9px 0}
+    section div{flex:1;min-width:80px;margin:0}
+    b{display:block;font-size:22px}h1{font-size:26px}h2{margin-top:28px;font-size:20px}
+    p,small,dt{color:var(--muted)}dd{margin:0 0 12px}pre{white-space:pre-wrap}
+    input,button,.wallet{box-sizing:border-box;font:inherit;padding:12px 16px;border-radius:12px;border:1px solid var(--line)}
+    input{flex:1;min-width:140px;max-width:100%}label{max-width:100%}label input{margin-left:6px;width:8em}
+    button,.wallet{cursor:pointer;background:var(--blue);color:white;font-weight:600}
+    .wallet{display:inline-block;margin-top:12px}button:hover,.wallet:hover{background:#103b40}
+    output{color:var(--blue)}[role=alert]{color:#963b29}
+  `
+  let request
+  function message(text){
+    const p=document.createElement('p')
+    p.setAttribute('role','status')
+    p.textContent=text
+    root.replaceChildren(style,p)
   }
-  window.addEventListener('message',event=>{
-    if(event.origin===origin && event.source===frame.contentWindow && !frame.hidden && valid(event.data)){
-      history.replaceState(null,'','#explorer'+event.data)
+  async function loadPage(path,body){
+    request?.abort()
+    const current=request=new AbortController()
+    message('正在读取链上数据…')
+    try{
+      const res=await fetch('/explorer'+path,{method:body?'POST':'GET',body,signal:current.signal})
+      const page=new DOMParser().parseFromString(await res.text(),'text/html')
+      if(current.signal.aborted)return
+      if(!page.querySelector('body > h1'))throw Error('unavailable')
+      // Import only public content, with local styles and navigation.
+      for(const el of page.body.querySelectorAll('*')){
+        if(!el.matches('h1,h2,article,section,div,p,b,small,code,pre,dl,dt,dd,br,a,form,label,input,button,output')){
+          el.remove()
+          continue
+        }
+        for(const attr of el.getAttributeNames()){
+          if(!['role','name','type','min','value','required','placeholder','method','action','href','download'].includes(attr))el.removeAttribute(attr)
+        }
+        if(el.matches('a')){
+          const href=el.getAttribute('href')||''
+          if(/^http:\/\/localhost:18725\/#(send|contract)\//.test(href)){
+            el.href=href.slice(href.indexOf('#'))
+            el.className='wallet'
+          }else if(/^\/(block|tx|address|contracts)[/?]/.test(href)){
+            el.href=(el.hasAttribute('download')?'/explorer':'#explorer')+href
+          }else el.removeAttribute('href')
+        }
+      }
+      root.replaceChildren(style,...page.body.childNodes)
+      document.title=root.querySelector('h1').textContent+' · GCK Explorer'
+    }catch{
+      if(current.signal.aborted)return
+      message('暂时无法读取区块浏览器，请检查服务后重试。')
+      const retry=document.createElement('button')
+      retry.textContent='重新加载'
+      retry.onclick=()=>loadPage(path)
+      root.append(retry)
     }
+  }
+  root.addEventListener('submit',event=>{
+    event.preventDefault()
+    const form=event.target, path=form.getAttribute('action')
+    if(!/^\/(search|contracts)(\?|$)/.test(path))return
+    const params=new URLSearchParams(new FormData(form))
+    if(form.getAttribute('method')==='post')return loadPage(path,params)
+    const hash='#explorer'+path+'?'+params
+    if(location.hash===hash)route()
+    else location.hash=hash
   })
+  function route(){
+    request?.abort()
+    const hash=location.hash
+    const wallet=/^#(wallet$|send\/|contract\/)/.test(hash)
+    const path=hash.startsWith('#explorer/')?hash.slice(9):'/'
+    const active=wallet?'walletNav':path.startsWith('/contracts')?'contractsNav':'overviewNav'
+    for(const id of ['overviewNav','contractsNav','walletNav']){
+      if(id===active)$(id).setAttribute('aria-current','page')
+      else $(id).removeAttribute('aria-current')
+    }
+    chain.hidden=wallet
+    $('wallet').hidden=!wallet
+    document.title=wallet?'钱包 · GCK Explorer':'GCK Explorer · 本地测试网'
+    if(wallet)handoff()
+    else loadPage(path)
+    window.scrollTo(0,0)
+  }
   window.addEventListener('hashchange',route)
   route()
 }

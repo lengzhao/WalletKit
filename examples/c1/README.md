@@ -14,7 +14,9 @@ C1_SCRIPT=/native/scripts/c1-local.sh go run .
 
 离线执行 go test -count=1 -v . 和 go vet ./...。TestWeb 使用 Node 22、临时回环端口、模拟 DOM 和虚拟认证器。显式设置 C1_LIVE=1 运行 TestFlow 或 C1_WEB=1 运行 TestWeb 会使用真实网关和水龙头，需串行并遵守限流。真机 SPC 需另验。
 
-本地统一入口 http://localhost:18725/#explorer/ 内嵌 localhost:18727 只读浏览器。可分享 #explorer/tx/{id}，切换导航保留钱包页面。
+统一入口 http://localhost:18725/ 默认打开链上概览。「合约」和「钱包」分别对应 #explorer/contracts 和 #wallet。支持分享 #explorer/tx/{id}，切换导航保留钱包页面。钱包单独运行时可直接打开 http://localhost:18725/#wallet 。
+
+C1_EXPLORER 指定只读 Explorer 服务的内部地址，默认 http://127.0.0.1:18727 。Docker Compose 中设为 http://explorer:8080，Explorer 设置 C1_GATEWAY=http://c1:31901，无需发布 18727 端口。统一入口仅代理浏览器公开查询、ABI 下载和合约只读表单。
 
 ## 原生 SPC 合约开发网
 
