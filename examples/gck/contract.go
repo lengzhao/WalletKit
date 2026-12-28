@@ -41,7 +41,7 @@ func enabled(shard uint64, op string) bool {
 	if !contractSupport || shard == 0 || (op != "CALL" && op != "DEPLOY" && op != "PUBLISH") {
 		return false
 	}
-	for _, key := range strings.Split(os.Getenv("C1_DEV_SPC"), ",") {
+	for _, key := range strings.Split(os.Getenv("GCK_DEV_SPC"), ",") {
 		if key == fmt.Sprintf("%d/%s", shard, op) {
 			return true
 		}

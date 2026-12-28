@@ -21,7 +21,7 @@ func TestPublicExplorer(t *testing.T) {
 		w.Write([]byte(r.URL.RequestURI()))
 	}))
 	defer upstream.Close()
-	t.Setenv("C1_EXPLORER", upstream.URL)
+	t.Setenv("GCK_EXPLORER", upstream.URL)
 	for _, c := range []struct {
 		method, path, from string
 		status             int

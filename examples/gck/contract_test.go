@@ -28,7 +28,7 @@ import (
 )
 
 func TestContractGate(t *testing.T) {
-	t.Setenv("C1_DEV_SPC", "2/CALL,1/PUBLISH")
+	t.Setenv("GCK_DEV_SPC", "2/CALL,1/PUBLISH")
 	if enabled(1, "CALL") || enabled(2, "DEPLOY") || !enabled(2, "CALL") || enabled(0, "CALL") {
 		t.Fatal("operation leaked across shards")
 	}
@@ -96,7 +96,7 @@ func TestContractPreview(t *testing.T) {
 }
 
 func TestContractSubmitOnce(t *testing.T) {
-	t.Setenv("C1_DEV_SPC", "2/DEPLOY")
+	t.Setenv("GCK_DEV_SPC", "2/DEPLOY")
 	a := virtualauthn.New("localhost", origin)
 	pub, _ := a.Key.PublicKey.Bytes()
 	addr, _ := wallet.SPCAddress(pub)
@@ -169,7 +169,7 @@ func TestContractSubmitOnce(t *testing.T) {
 	token := user.(object)["token"].(string)
 	for _, size := range []int{1315351, account.MaxCodeBytes, account.MaxCodeBytes + 1} {
 		code := bytes.Repeat([]byte{0xab}, size)
-		if path := os.Getenv("C1_DEPLOY_FIXTURE"); size == 1315351 && path != "" {
+		if path := os.Getenv("GCK_DEPLOY_FIXTURE"); size == 1315351 && path != "" {
 			code, err = os.ReadFile(path)
 			if err != nil || len(code) != size {
 				t.Fatalf("fixture: %v, size %d", err, len(code))
@@ -180,7 +180,7 @@ func TestContractSubmitOnce(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		w := postC1(s, "/prepare", raw)
+		w := postGCK(s, "/prepare", raw)
 		t.Logf("deploy=%d hex=%d prepare=%d HTTP %d", size, len(input.Code), len(raw), w.Code)
 		if size > account.MaxCodeBytes {
 			if w.Code != 400 || !strings.Contains(w.Body.String(), "exceeds") || count.Load() != 3 {
@@ -207,7 +207,7 @@ func TestContractSubmitOnce(t *testing.T) {
 			t.Fatal(err)
 		}
 		before := count.Load()
-		w = postC1(s, "/submit", raw)
+		w = postGCK(s, "/submit", raw)
 		t.Logf("submit=%d signed base64=%d HTTP %d", len(raw), len(signed.Data), w.Code)
 		if w.Code != 200 || count.Load() != before+1 {
 			t.Fatal(w.Body.String())
@@ -215,7 +215,7 @@ func TestContractSubmitOnce(t *testing.T) {
 	}
 }
 
-func postC1(s *server, path string, body []byte) *httptest.ResponseRecorder {
+func postGCK(s *server, path string, body []byte) *httptest.ResponseRecorder {
 	r := httptest.NewRequest("POST", origin+path, bytes.NewReader(body))
 	r.Header.Set("Origin", origin)
 	r.Header.Set("Content-Type", "application/json")
@@ -236,7 +236,7 @@ func TestBodyLimits(t *testing.T) {
 	} {
 		raw := append([]byte(tc.body), bytes.Repeat([]byte(" "), tc.limit-len(tc.body))...)
 		for n, status := range []int{400, 413} {
-			w := postC1(newServer(), tc.path, raw)
+			w := postGCK(newServer(), tc.path, raw)
 			if w.Code != status || (n == 1 && !strings.Contains(w.Body.String(), "exceeds")) {
 				t.Fatalf("%s size=%d: %d %s", tc.path, len(raw), w.Code, w.Body.String())
 			}

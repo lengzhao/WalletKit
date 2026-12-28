@@ -41,8 +41,8 @@ type Prepared struct {
 	Chain   string
 }
 
-// PrepareC1 checks the single-shard platform, payment display and available funds.
-func PrepareC1(ctx context.Context, gw *gateway.Gateway, pub []byte, recipient, value string) (Prepared, error) {
+// PrepareRootTransfer checks the single-shard platform, payment display and available funds.
+func PrepareRootTransfer(ctx context.Context, gw *gateway.Gateway, pub []byte, recipient, value string) (Prepared, error) {
 	addr, e := wallet.SPCAddress(pub)
 	if e != nil {
 		return Prepared{}, e

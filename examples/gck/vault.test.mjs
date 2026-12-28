@@ -1,7 +1,7 @@
 import {createVault,openVault} from './vault.mjs'
 import assert from 'node:assert/strict'
 import test from 'node:test'
-test('C1 isolated keys, encrypted restore, wrong password and tamper rejection',async()=>{
+test('GCK isolated keys, encrypted restore, wrong password and tamper rejection',async()=>{
   const p='local-test-only-password'
   const a=await createVault(p), b=await createVault(p)
   assert.notEqual(a.publicKey,b.publicKey)

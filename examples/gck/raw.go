@@ -153,7 +153,7 @@ func checkedPackage(ctx context.Context, code []byte, target [32]byte) (*caparti
 		return nil, errRaw
 	}
 	// VM validation requires a regular file with execute permission. Never run it.
-	dir, e := os.MkdirTemp("", "c1-verify-")
+	dir, e := os.MkdirTemp("", "gck-verify-")
 	if e != nil {
 		return nil, e
 	}

@@ -1,31 +1,31 @@
 # GCK Explorer 与原生 Passkey 测试钱包
 
-使用 GoChainKit v0.2.0，凭据解析与原生交易准备见 [webauthn](../../chains/gochainkit/webauthn/payment.go)。仅供隔离的单根片测试网使用。由 Atlas 启动独立环境后，从 http://localhost:18725 打开。服务监听 127.0.0.1:18725，网关固定为 http://127.0.0.1:31900。单独运行钱包服务时，在同一网络命名空间内执行
+使用配套的 GoChainKit 开发网版本，凭据解析与原生交易准备见 [webauthn](../../chains/gochainkit/webauthn/payment.go)。仅供隔离的单根片测试网使用。由 Atlas 启动独立环境后，从 http://localhost:18725 打开。服务监听 127.0.0.1:18725，网关固定为 http://127.0.0.1:31900。单独运行钱包服务时，在同一网络命名空间内执行
 
 ```sh
-C1_SCRIPT=/native/scripts/c1-local.sh go run .
+GCK_SCRIPT=/native/scripts/gck-local.sh scripts/gck-spc.sh run
 ```
 
-脚本必须指向独立测试网。水龙头运行 bash "$C1_SCRIPT" wallet transfer --key account-000 --shard 1 --to ADDRESS --amount-gck 10000，要求返回 admission.id。未配置时禁用。全局间隔 10 秒，同地址 60 秒。
+脚本必须指向独立测试网。水龙头运行 bash "$GCK_SCRIPT" wallet transfer --key account-000 --shard 1 --to ADDRESS --amount-gck 10000，要求返回 admission.id。未配置时禁用。全局间隔 10 秒，同地址 60 秒。
 
 1. 创建平台支付 Passkey。浏览器站点数据仅保存用户句柄、凭据 ID、COSE 公钥和备份资格标志。请保留站点数据和设备凭据。每个浏览器配置文件只支持一个本地钱包，清除站点数据后无法恢复。刷新后通过 WebAuthn UV 重新进入。
 2. 领取测试币，等回执成功后输入 64 位小写十六进制收款地址和正十进制 GCK 金额（最多 18 位小数，1 GCK = 10¹⁸ 最小单位）。核对根片、链 ID、nonce、手续费及总额，再用 SPC 确认。取消或不支持时不会提交。提交后若响应丢失，先核对交易 ID、余额和 nonce。
 3. 地址由 ES256 未压缩公钥派生。PrepareSPC 生成交易挑战和展示字段。服务核对凭据 ID，Finish 将原始认证数据、客户端数据和 DER 签名封入交易，节点验证。普通登录不能代替支付。
 
-离线执行 go test -count=1 -v . 和 go vet ./...。TestWeb 使用 Node 22、临时回环端口、模拟 DOM 和虚拟认证器。显式设置 C1_LIVE=1 运行 TestFlow 或 C1_WEB=1 运行 TestWeb 会使用真实网关和水龙头，需串行并遵守限流。真机 SPC 需另验。
+离线执行 go test -count=1 -v . 和 go vet ./...。TestWeb 使用 Node 22、临时回环端口、模拟 DOM 和虚拟认证器。显式设置 GCK_LIVE=1 运行 TestFlow 或 GCK_WEB=1 运行 TestWeb 会使用真实网关和水龙头，需串行并遵守限流。真机 SPC 需另验。
 
 统一入口 http://localhost:18725/ 默认打开链上概览。「合约」和「钱包」分别对应 #explorer/contracts 和 #wallet。支持分享 #explorer/tx/{id}，切换导航保留钱包页面。钱包单独运行时可直接打开 http://localhost:18725/#wallet 。
 
-C1_EXPLORER 指定只读 Explorer 服务的内部地址，默认 http://127.0.0.1:18727 。Docker Compose 中设为 http://explorer:8080，Explorer 设置 C1_GATEWAY=http://c1:31901，无需发布 18727 端口。统一入口仅代理浏览器公开查询、ABI 下载和合约只读表单。
+GCK_EXPLORER 指定只读 Explorer 服务的内部地址，默认 http://127.0.0.1:18727 。Docker Compose 中设为 http://explorer:8080，Explorer 设置 GCK_GATEWAY=http://localnet:31901，无需发布 18727 端口。统一入口仅代理浏览器公开查询、ABI 下载和合约只读表单。
 
 ## 原生 SPC 合约开发网
 
-单仓构建使用 GoChainKit v0.2.0，仅支持原生转账。开发网合约需要配套构建，使用同级 GoChainKit 中含有 `--spc-contract-shard` 的版本。也可通过 `GOCHAINKIT_SRC` 指定目录。以下命令从 WalletKit 根目录运行，脚本使用临时 Go 工作区，不修改 go.mod。
+单仓构建使用配套的 GoChainKit 开发网版本，仅支持原生转账。开发网合约需要配套构建，使用同级 GoChainKit 中含有 `--spc-contract-shard` 的版本。也可通过 `GOCHAINKIT_SRC` 指定目录。以下命令从 WalletKit 根目录运行，脚本使用临时 Go 工作区，不修改 go.mod。
 
 ```sh
-scripts/c1-spc.sh test
-scripts/c1-spc.sh build /tmp/c1-web
-C1_DEV_SPC=1/PUBLISH,1/DEPLOY,1/CALL scripts/c1-spc.sh run
+scripts/gck-spc.sh test
+scripts/gck-spc.sh build /tmp/gck-web
+GCK_DEV_SPC=1/PUBLISH,1/DEPLOY,1/CALL scripts/gck-spc.sh run
 ```
 
 在新的隔离开发网中运行 GoChainKit 的 `gochainkit-shard init`，为目标片增加 `--source --spc-contract-shard 1`。源码模式需按链侧文档提供固定镜像 ID 的 GCK_WORKER。仅使用原包时将 `--source` 换为 `--contracts`。开关影响创世协议身份，不要直接替换已有网络。实际启用需要链配置与钱包的分片、操作白名单同时匹配。转账仍限根片，合约回执按提交时的分片查询。
@@ -46,12 +46,8 @@ C1_DEV_SPC=1/PUBLISH,1/DEPLOY,1/CALL scripts/c1-spc.sh run
 
 确认前核对网络、片、账户、操作、目标、方法、参数、Gas、核对码及扣款上限。原生 GCK 上限为 Allowance + MaxFee，不含代币、NFT 和长期授权的影响。编辑后须重新预览。提交超时按原片及交易 ID 查询，不自动重发。
 
-可选测试环境变量 `C1_TEST_CHROME` 指向 Chrome 可执行文件，用隔离配置模拟确认与取消。设置 `C1_DEPLOY_FIXTURE` 可运行原包 Relay 样本回归，样本为 1315351 字节，SHA256 为 `221ff29bc52076a8ff790b3e614ba359cffe3037313bf5d2dfbdd445041528fa`。这些测试不代表物理认证器或真实资产验证。
+可选测试环境变量 `GCK_TEST_CHROME` 指向 Chrome 可执行文件，用隔离配置模拟确认与取消。设置 `GCK_DEPLOY_FIXTURE` 可运行原包 Relay 样本回归，样本为 1315351 字节，SHA256 为 `221ff29bc52076a8ff790b3e614ba359cffe3037313bf5d2dfbdd445041528fa`。这些测试不代表物理认证器或真实资产验证。
 
-## 展示名称与兼容性
+## 本地测试网
 
-统一入口为 GCK Explorer，网络标签为「本地测试网」。新注册使用 GCK 账户名。已有 Passkey 的名称由设备保存，继续使用原凭据即可。不要删除站点数据或重新注册来改名。
-
-保留 localhost:18725、RP ID、用户句柄、解锁域、浏览器存储键和加密附加数据。c1 路径、C1_* 环境变量、PrepareC1 和 Snap 的 c1 编码值均为已有接口。
-
-SPC 支付工具名称属于签名内容。仅在已统一升级的隔离本地网设置 GCK_SPC_DISPLAY=1，运行 scripts/c1-spc.sh test 或 build，配套 GoChainKit 所有节点须使用 -tags gckdisplay。旧网和固定版依赖默认继续使用原名称。已有 GCK 签名交易上链后，回退至只识别旧名称的节点将无法完整重放交易。
+使用同一版本的 GoChainKit 节点和 GCK Explorer。SPC 支付工具统一显示 GCK。启用新签名规则需要初始化新网络，浏览器使用新的钱包和合约存储空间。

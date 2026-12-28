@@ -21,7 +21,7 @@ function uint(n) {
 function binary(v) {
   return join(v.length < 24 ? raw(64 + v.length) : raw(88, v.length), v);
 }
-function c1(t, sig) {
+function gck(t, sig) {
   // Text field names in encoded order. Method and arguments are byte strings.
   const fields = {
     Args: binary(join(bytes(t.to), fixed(t.amount, 16))),
@@ -53,7 +53,7 @@ function legacy(t, sig) {
   );
 }
 export function seal(t, seed) {
-  const encode = t.legacy ? legacy : c1;
+  const encode = t.legacy ? legacy : gck;
   const version = t.legacy ? "3" : "1";
   const chain = bytes(t.chain);
   const message = join(

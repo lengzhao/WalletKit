@@ -22,7 +22,7 @@ func TestWeb(t *testing.T) {
 	h := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case "/balance":
-			if os.Getenv("C1_WEB") != "1" {
+			if os.Getenv("GCK_WEB") != "1" {
 				w.Write([]byte(`{"balance":"0","nonce":"0"}`))
 				return
 			}

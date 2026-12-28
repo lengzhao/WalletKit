@@ -36,7 +36,7 @@
 | `ad.ContractIntent`、`ad.PublishIntent` | `gckpass.ContractIntent(ad, a, tx, snapshot)` | 写入需要可信快照，发布传 nil |
 | `ad.SignReviewed`、`ad.SignPublication` | `gckpass.SignReviewed(ctx, ad, a, tx, snapshot, k, auth)` | 单次 Passkey 授权后由密钥库签名 |
 | `ad.SignContract`、`gochainkit.TerminalPrompt` | `keystore.SignContract(ctx, ad, ...)`、`terminal.TerminalPrompt` | 从 `examples/terminal` 导入终端交互，确认后重新审阅 |
-| C1 示例内的凭据及支付流程 | `webauthn.PublicKey`、`PrepareC1`、`PaymentRequest`、`Finish` | 认证器直接生成链上证明，应用管理会话、过期和提交 |
+| GCK 示例内的凭据及支付流程 | `webauthn.PublicKey`、`PrepareRootTransfer`、`PaymentRequest`、`Finish` | 认证器直接生成链上证明，应用管理会话、过期和提交 |
 
 离线调用只导入基础包和所需签名器。子包共享 go.mod，浏览器依赖仍列在模块清单中。签名包的实际编译依赖由 `scripts/check.sh` 检查。增加链时可用 `wallettest.CheckAdapter` 复用通用用例，并单独测试链协议编码。
 

@@ -95,9 +95,9 @@ func runChromePage(t *testing.T, title, script string) {
 }
 func runChromeRoute(t *testing.T, title, script, route string) {
 	t.Helper()
-	chrome := os.Getenv("C1_TEST_CHROME")
+	chrome := os.Getenv("GCK_TEST_CHROME")
 	if chrome == "" {
-		t.Skip("set C1_TEST_CHROME to Chrome executable")
+		t.Skip("set GCK_TEST_CHROME to Chrome executable")
 	}
 	html, _ := files.ReadFile("index.html")
 	app, _ := files.ReadFile("app.mjs")

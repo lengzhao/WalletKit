@@ -57,11 +57,11 @@ export async function onRpcRequest({ origin, request: { method, params } }) {
         balance: String(balance),
         nonce: state.nonce,
       };
-    const { to, amount: value, chain, format = "c1" } = params ?? {};
+    const { to, amount: value, chain, format = "gck" } = params ?? {};
     check(
       validHex(to) &&
         validHex(chain) &&
-        ["c1", "walletkit-v3"].includes(format),
+        ["gck", "walletkit-v3"].includes(format),
       "Invalid transfer",
     );
     const legacy = format === "walletkit-v3";

@@ -65,7 +65,7 @@ els.address.textContent=''
 await import('./app.mjs?reload')
 await click('restore')
 assert.equal(els.address.textContent,address)
-if(process.env.C1_WEB!=='1'){
+if(process.env.GCK_WEB!=='1'){
   // Exercise the real UI without a gateway. Record every outgoing operation.
   const calls=[]
   let serial=0, shows=0

@@ -67,7 +67,7 @@ function action(id,fn){
   }
 }
 
-const storageKey='c1.native.v1'
+const storageKey='gck.native.v1'
 const saved=localStorage.getItem(storageKey)
 $('create').hidden=!!saved
 $('restore').hidden=!saved
@@ -267,7 +267,7 @@ function mode(op){
   resetForm()
 }
 function renderLibrary(item){
-  const key='c1.contracts.'+$('address').textContent
+  const key='gck.contracts.'+$('address').textContent
   let list=[]
   try{
     list=JSON.parse(localStorage.getItem(key)||'[]').filter(x=>x&&hex64.test(x.target)&&Number.isSafeInteger(x.shard)&&x.shard>0)

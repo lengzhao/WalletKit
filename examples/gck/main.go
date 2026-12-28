@@ -153,8 +153,7 @@ func (s *server) call(ctx context.Context, op string, q request) (any, error) {
 		if e != nil {
 			return nil, e
 		}
-		// Keep the original unlock domain for existing accounts.
-		p.intent = passkey.Intent{ChainID: "C1", Account: stringID(m.ID), Payload: []byte("unlock/" + origin)}
+		p.intent = passkey.Intent{ChainID: "GCK", Account: stringID(m.ID), Payload: []byte("unlock/" + origin)}
 		id, o, e := svc.BeginAuthorization(ctx, u, p.intent)
 		if e != nil {
 			return nil, e
@@ -230,7 +229,7 @@ func (s *server) call(ctx context.Context, op string, q request) (any, error) {
 		if q.Contract != nil {
 			return s.contract(ctx, session.meta, pub, *q.Contract)
 		}
-		prepared, e := native.PrepareC1(ctx, s.gw, pub, q.To, q.Amount)
+		prepared, e := native.PrepareRootTransfer(ctx, s.gw, pub, q.To, q.Amount)
 		if e != nil {
 			return nil, e
 		}
@@ -244,7 +243,7 @@ func (s *server) call(ctx context.Context, op string, q request) (any, error) {
 }
 func stringID(b []byte) string { return base64.RawURLEncoding.EncodeToString(b) }
 func (s *server) fund(ctx context.Context, addr string) (any, error) {
-	script := os.Getenv("C1_SCRIPT")
+	script := os.Getenv("GCK_SCRIPT")
 	if script == "" {
 		return nil, errors.New("本地测试网尚未配置水龙头")
 	}

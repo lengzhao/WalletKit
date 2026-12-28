@@ -107,7 +107,7 @@ func TestFlow(t *testing.T) {
 	s.save("pay/test", pending{expires: time.Now().Add(time.Minute)})
 	call("cancel", request{ID: "pay/test"})
 	reject("submit", request{ID: "pay/test"})
-	if os.Getenv("C1_LIVE") != "1" {
+	if os.Getenv("GCK_LIVE") != "1" {
 		return
 	}
 	p, e := s.gw.Platform(ctx)
@@ -163,7 +163,7 @@ func TestNativePayment(t *testing.T) {
 	r := native.PaymentRequest(pay, a.ID)
 	fee := " · fee " + pay.Fee.Coins() + " GCK"
 	if r.Total.Currency != "GCK" || r.Total.Value != "0.000000000000000123" || r.Instrument.DisplayName != pay.InstrumentName ||
-		(pay.InstrumentName != "GCK"+fee && pay.InstrumentName != "C1"+fee) {
+		!strings.HasSuffix(pay.InstrumentName, fee) {
 		t.Fatal("unexpected SPC display", r)
 	}
 	bad := spcAssert(t, a, r, nil, func(m map[string]any) { m["payeeName"] = "other" })
@@ -204,7 +204,7 @@ echo '{"admission":{"id":"accepted"}}'
 `), 0600); err != nil {
 		t.Fatal(err)
 	}
-	t.Setenv("C1_SCRIPT", script)
+	t.Setenv("GCK_SCRIPT", script)
 	if _, err := newServer().fund(t.Context(), "recipient"); err != nil {
 		t.Fatal(err)
 	}

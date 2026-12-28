@@ -9,7 +9,7 @@ async function key(password,salt){
   return api.deriveKey({name:'PBKDF2',salt,iterations:600000,hash:'SHA-256'},material,
     {name:'AES-GCM',length:256},false,['encrypt','decrypt'])
 }
-const params = iv => ({name:'AES-GCM',iv,additionalData:utf.encode('WalletKit:C1:v1')})
+const params = iv => ({name:'AES-GCM',iv,additionalData:utf.encode('WalletKit:GCK:v1')})
 export async function createVault(password){
   const pair = await api.generateKey('Ed25519',true,['sign','verify'])
   const salt = crypto.getRandomValues(new Uint8Array(16))

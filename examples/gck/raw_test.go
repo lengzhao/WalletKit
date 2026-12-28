@@ -48,9 +48,9 @@ func TestRawBounds(t *testing.T) {
 }
 
 func TestRawRelay(t *testing.T) {
-	path := os.Getenv("C1_DEPLOY_FIXTURE")
+	path := os.Getenv("GCK_DEPLOY_FIXTURE")
 	if path == "" {
-		t.Skip("set C1_DEPLOY_FIXTURE to joint6/code")
+		t.Skip("set GCK_DEPLOY_FIXTURE to joint6/code")
 	}
 	code, e := os.ReadFile(path)
 	if e != nil {
@@ -75,7 +75,7 @@ func TestRawRelay(t *testing.T) {
 			t.Fatal("accepted package mutation")
 		}
 	}
-	t.Setenv("C1_DEV_SPC", "1/CALL,1/DEPLOY")
+	t.Setenv("GCK_DEV_SPC", "1/CALL,1/DEPLOY")
 	a := virtualauthn.New("localhost", origin)
 	pub, _ := a.Key.PublicKey.Bytes()
 	sender, _ := wallet.SPCAddress(pub)

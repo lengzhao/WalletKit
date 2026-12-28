@@ -48,20 +48,20 @@ globalThis.fetch = async (url, options) => {
     return Response.json({ shards: [{ id: 1, chain, reachable: true }] });
   if (url === root + "fees?shard=1")
     return Response.json({
-      fees: format === "c1" ? { gasPrice: "3" } : { transfer: 3 },
+      fees: format === "gck" ? { gasPrice: "3" } : { transfer: 3 },
     });
   assert.equal(url, root + "transactions");
   assert.equal(options.method, "POST");
   posts++;
-  const c1 = format === "c1";
-  const cwd = c1
+  const gck = format === "gck";
+  const cwd = gck
     ? process.env.GCK || resolve("../../../GoChainKit")
     : (process.env.WALLETKIT ||
         resolve("../..")) +
       "/chains/gochainkit";
   const id = execFileSync(
     "go",
-    ["run", resolve("testdata", c1 ? "c1/main.go" : "legacy/main.go")],
+    ["run", resolve("testdata", gck ? "gck/main.go" : "legacy/main.go")],
     {
       cwd,
       input: JSON.parse(options.body).data + " " + address,
@@ -79,7 +79,7 @@ await assert.rejects(
 );
 ({ address } = await call("account"));
 assert.equal((await call("balance")).balance, "100");
-for (format of ["c1", "walletkit-v3"]) {
+for (format of ["gck", "walletkit-v3"]) {
   approve = false;
   const send = (extra) =>
     call("transfer", { chain, to, format, amount: "17", ...extra });

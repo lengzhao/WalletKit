@@ -1,4 +1,4 @@
-module github.com/lengzhao/WalletKit/examples/c1
+module github.com/lengzhao/WalletKit/examples/gck
 
 go 1.26.1
 

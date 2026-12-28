@@ -10,7 +10,7 @@ export const valid = [
 export const invalid = ['0','0.00','-1','1e2','1.0000000000000000000','0.0000000000000000001','340282366920938463463.374607431768211456','+2','1.','.1','']
 globalThis.document={getElementById:()=>({}),querySelectorAll:()=>[]}
 globalThis.localStorage={getItem:()=>null}
-const {units,coins}=await import('../examples/c1/app.mjs')
+const {units,coins}=await import('../examples/gck/app.mjs')
 for(const [s,raw,expected=s] of valid){
   assert.equal(units(s),BigInt(raw))
   assert.equal(coins(raw),expected)

@@ -18,7 +18,7 @@ jobs:
       - run: scripts/check.sh
       - run: go run ./examples/transfer
       - run: node --test examples/passkey/online-ui.test.cjs
-      - run: node --test examples/c1/vault.test.mjs
+      - run: node --test examples/gck/vault.test.mjs
 
   # Browser regression for examples/passkey/index.html in real headless Chrome
   # (virtual authenticator, SPC auto-accept/cancel). SPC is unavailable on

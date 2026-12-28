@@ -18,15 +18,15 @@ const invokeGck = (method, params = {}) => window.ethereum.request({
 })
 await invokeGck('account')
 await invokeGck('balance')
-await invokeGck('transfer', {format:'c1', chain, to, amount:'17'})
+await invokeGck('transfer', {format:'gck', chain, to, amount:'17'})
 ```
 
 ## 原生边界
 
 两版地址均为 SHA-256(Ed25519 公钥)，签名帧见 keystore/ed25519/suite.go。nonce 取当前值加一。网关 POST /v1/transactions 的 data 为标准 base64。wire.js 只编码固定 Transfer 子集。
 
-- GoChainKit 0d912c26c56d86cc74502305dcf6ad1b5b6aa278，model/account/{wire,account,fees}.go。c1 使用 account/tx 域版本 1、确定性 CBOR、资产系统合约 Transfer、16 字节大端金额、GasLimit 1、MaxFee 按 fees.gasPrice（零时默认 1）。仅适用默认 gas 配置。
-- WalletKit localhost 03d27c4d89fbd82164995fcdd35abd11a59ea697，chains/gochainkit/go.mod 固定 GoChainKit 3e05f53d53b4。walletkit-v3 仅用于旧网络的分片 1，域版本 3、Go JSON、uint64 Amount/Fee、fees.transfer。旧平台从分片 0 编号。禁止混用两版签名或把旧版网关当作 C1。T07 三端共网需网页端也使用 C1 编码。
+- GoChainKit 0d912c26c56d86cc74502305dcf6ad1b5b6aa278，model/account/{wire,account,fees}.go。gck 使用 account/tx 域版本 1、确定性 CBOR、资产系统合约 Transfer、16 字节大端金额、GasLimit 1、MaxFee 按 fees.gasPrice（零时默认 1）。仅适用默认 gas 配置。
+- WalletKit localhost 03d27c4d89fbd82164995fcdd35abd11a59ea697，chains/gochainkit/go.mod 固定 GoChainKit 3e05f53d53b4。walletkit-v3 仅用于旧网络的分片 1，域版本 3、Go JSON、uint64 Amount/Fee、fees.transfer。旧平台从分片 0 编号。禁止混用两版签名或把旧版网关当作 GCK。T07 三端共网需网页端也使用 GCK 编码。
 
 ## 复现和证据
 
@@ -41,6 +41,6 @@ npm test
 node smoke.mjs
 ```
 
-npm test 重新构建并用 @metamask/snaps-utils 检查清单及校验和，在 SES compartment 中执行 dist/bundle.js。两次模拟 POST 的原始 data 经 stdin 交给各自 Go 校验器。C1 用 DecodeSigned、TransferCall、Verifier 和 Wrap，旧版用 WalletKit Decode、Adapter.Seal 及 Verify。测试固定熵仅限测试进程，绝不可充值。实测日志见 evidence.txt。
+npm test 重新构建并用 @metamask/snaps-utils 检查清单及校验和，在 SES compartment 中执行 dist/bundle.js。两次模拟 POST 的原始 data 经 stdin 交给各自 Go 校验器。GCK 用 DecodeSigned、TransferCall、Verifier 和 Wrap，旧版用 WalletKit Decode、Adapter.Seal 及 Verify。测试固定熵仅限测试进程，绝不可充值。实测日志见 evidence.txt。
 
 实测范围包括本机 HTTP 静态服务、真实 Ed25519、两个 Go 实现与 JS 封包互操作。模拟部分为熵、确认、余额、费率、分片发现及网关响应。未验证 Flask 实机安装、权限和 UI、扩展网络访问、节点接收、共识上链、回执或三钱包实转。检查时本机 31880 无监听，系统拒绝读取 Chrome 扩展目录，无法确认 Flask 安装情况。

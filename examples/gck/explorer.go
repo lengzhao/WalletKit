@@ -27,7 +27,7 @@ func serveExplorer(w http.ResponseWriter, r *http.Request) {
 		}
 		body = http.MaxBytesReader(w, r.Body, 256<<10)
 	}
-	base := strings.TrimRight(os.Getenv("C1_EXPLORER"), "/")
+	base := strings.TrimRight(os.Getenv("GCK_EXPLORER"), "/")
 	if base == "" {
 		base = "http://127.0.0.1:18727"
 	}
