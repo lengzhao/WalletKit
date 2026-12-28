@@ -172,6 +172,18 @@ func TestNativePayment(t *testing.T) {
 	if e != nil || tx.Sender() != asset.AddressOf(pub) || tx.VerifySPC(platform.ChainID(1)) != nil {
 		t.Fatal("invalid native transaction", e)
 	}
+	next, err := wallet.PrepareSPC(&platform, 1, 2, pub, capasset.Address{2}, capasset.Units(123))
+	if err != nil {
+		t.Fatal(err)
+	}
+	reconfirmed := pending{meta: p.meta, payment: next}
+	if _, err := native.Finish(reconfirmed.payment, reconfirmed.meta.ID, proof); err == nil {
+		t.Fatal("accepted previous assertion after nonce change")
+	}
+	fresh := spcAssert(t, a, native.PaymentRequest(next, a.ID), nil, nil)
+	if _, err := native.Finish(reconfirmed.payment, reconfirmed.meta.ID, fresh); err != nil {
+		t.Fatal(err)
+	}
 	p.meta.ID = []byte("wrong")
 	if _, e = native.Finish(p.payment, p.meta.ID, proof); e == nil {
 		t.Fatal("accepted wrong credential")

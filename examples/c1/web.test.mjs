@@ -63,7 +63,45 @@ els.address.textContent=''
 await import('./app.mjs?reload')
 await click('restore')
 assert.equal(els.address.textContent,address)
-if(process.env.C1_WEB!=='1')process.exit(0)
+if(process.env.C1_WEB!=='1'){
+  // Exercise the real UI without a gateway. Record every outgoing operation.
+  const calls=[]
+  let serial=0, shows=0
+  globalThis.fetch=async(path,init)=>{
+    const {to,amount,id}=JSON.parse(init.body)
+    calls.push([path,id])
+    if(path!=='/prepare')return Response.json({})
+    payment={payeeName:to,total:{currency:'GCK',value:amount},credentialIds:['AQ'],challenge:'Ag'}
+    return Response.json({payment,id:String(++serial),chain:'abcd',nonce:'9007199254740993',fee:'1'})
+  }
+  const original=PaymentRequest.prototype.show
+  PaymentRequest.prototype.show=function(){shows++;return original.call(this)}
+  els.to.value='ab'.repeat(32)
+  els.amount.value='123.456789012345678901'
+  await click('prepare')
+  for(const field of [els.to.value,els.amount.value,'0.000000000000000001',
+    '123.456789012345678902','9007199254740993','abcd']){
+    assert.ok(els.summary.textContent.includes(field),field)
+  }
+  await click('cancel')
+  assert.equal(shows,0)
+  await click('prepare')
+  await click('confirm')
+  assert.match(els.status.textContent,/已取消/)
+  assert.equal(shows,1)
+  assert.equal(els.confirm.disabled,true)
+  await click('prepare')
+  els.amount.value='1'
+  await els.amount.oninput()
+  assert.equal(els.summary.textContent,'')
+  assert.equal(els.confirm.disabled,true)
+  await click('prepare')
+  globalThis.PaymentRequest=undefined
+  await click('confirm')
+  assert.equal(els.confirm.disabled,true)
+  assert.deepEqual(calls,['1','2','3','4'].flatMap(id=>[['/prepare',undefined],['/cancel',id]]))
+  process.exit(0)
+}
 await click('fund')
 assert.ok(els.tx.value)
 async function settle(expected){

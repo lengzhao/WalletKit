@@ -15,3 +15,29 @@ C1_SCRIPT=/native/scripts/c1-local.sh go run .
 离线执行 go test -count=1 -v . 和 go vet ./...。TestWeb 使用 Node 22、临时回环端口、模拟 DOM 和虚拟认证器。显式设置 C1_LIVE=1 运行 TestFlow 或 C1_WEB=1 运行 TestWeb 会使用真实网关和水龙头，需串行并遵守限流。真机 SPC 需另验。
 
 本地统一入口 http://localhost:18725/#explorer/ 内嵌 localhost:18727 只读浏览器。可分享 #explorer/tx/{id}，切换导航保留钱包页面。
+
+## 原生 SPC 合约开发网
+
+单仓构建使用 GoChainKit v0.2.0，仅支持原生转账。开发网合约需要配套构建，使用同级 GoChainKit 中含有 `--spc-contract-shard` 的版本。也可通过 `GOCHAINKIT_SRC` 指定目录。以下命令从 WalletKit 根目录运行，脚本使用临时 Go 工作区，不修改 go.mod。
+
+```sh
+scripts/c1-spc.sh test
+scripts/c1-spc.sh build /tmp/c1-web
+C1_DEV_SPC=1/PUBLISH,1/DEPLOY,1/CALL scripts/c1-spc.sh run
+```
+
+在新的隔离开发网中运行 GoChainKit 的 `gochainkit-shard init`，为目标片增加 `--source --spc-contract-shard 1`。源码模式需按链侧文档提供固定镜像 ID 的 GCK_WORKER。仅使用原包时将 `--source` 换为 `--contracts`。开关影响创世协议身份，不要直接替换已有网络。实际启用需要链配置与钱包的分片、操作白名单同时匹配。转账仍限根片，合约回执按提交时的分片查询。
+
+在「转账 → 开发网合约」输入 JSON。Shard 和 Gas 使用正整数，大整数 ABI 参数与 GCK 金额使用字符串。以下为字段示例，地址、源码和参数须换成目标链的实际值。
+
+```json
+{"Shard":1,"Op":"PUBLISH","Source":"源码","Compiler":"编译器地址","Runtime":"运行时地址","Gas":3000000}
+{"Shard":1,"Op":"DEPLOY","Code":"压缩包十六进制","Gas":15000000}
+{"Shard":1,"Op":"CALL","Target":"64位十六进制地址","Method":"Write","Params":["42"],"Allowance":"0.5","Gas":3000000}
+```
+
+源码合约须等 Active 后才能调用。原包合约从成功部署回执复制 CALL 模板，保留 RawDeployID，填写方法、参数和 Gas。服务只缓存当前进程最近 8 笔已提交的部署候选。每次核对钱包、分片、原交易、区块位置、成功回执、压缩包和 ABI。缓存缺失时停止。未提供 RawDeployID 时只走源码路径。
+
+确认前核对网络、片、账户、操作、目标、方法、参数、Gas、核对码及扣款上限。原生 GCK 上限为 Allowance + MaxFee，不含代币、NFT 和长期授权的影响。编辑后须重新预览。提交超时按原片及交易 ID 查询，不自动重发。
+
+可选测试环境变量 `C1_TEST_CHROME` 指向 Chrome 可执行文件，用隔离配置模拟确认与取消。设置 `C1_DEPLOY_FIXTURE` 可运行原包 Relay 样本回归，样本为 1315351 字节，SHA256 为 `221ff29bc52076a8ff790b3e614ba359cffe3037313bf5d2dfbdd445041528fa`。这些测试不代表物理认证器或真实资产验证。

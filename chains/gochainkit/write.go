@@ -37,7 +37,20 @@ func (writeOp) review(t Tx, c *Contract, header string) (string, error) {
 	if e != nil || f.View {
 		return "", deny
 	}
-	raw, e := abi.DecodeArgs(t.Args)
+	details, e := ReviewArguments(f, t.Args)
+	if e != nil {
+		return "", e
+	}
+	return "Write\n" + header + fmt.Sprintf("Anchor %q\nSource SHA256 %s\nCompiler %x\nRuntime %x\nABI SHA256 %s\n%s", c.At, c.Meta.SourceHash, compiler, runtime, c.Meta.ABIHash, details), nil
+}
+
+// ReviewArguments decodes and re-encodes a write call before displaying it.
+func ReviewArguments(f abi.Function, args []byte) (string, error) {
+	deny := walletkit.ErrUnauthorized
+	if f.View {
+		return "", deny
+	}
+	raw, e := abi.DecodeArgs(args)
 	if e != nil || len(raw.Args) != len(f.Inputs) {
 		return "", deny
 	}
@@ -54,12 +67,12 @@ func (writeOp) review(t Tx, c *Contract, header string) (string, error) {
 		}
 	}
 	encoded, e := f.Encode(params)
-	if e != nil || !bytes.Equal(encoded, t.Args) {
+	if e != nil || !bytes.Equal(encoded, args) {
 		return "", deny
 	}
 	inputs, _ := json.Marshal(f.Inputs)
 	values, _ := json.Marshal(params)
-	return "Write\n" + header + fmt.Sprintf("Anchor %q\nSource SHA256 %s\nCompiler %x\nRuntime %x\nABI SHA256 %s\nInputs %s\nParameters %s", c.At, c.Meta.SourceHash, compiler, runtime, c.Meta.ABIHash, inputs, values), nil
+	return fmt.Sprintf("Inputs %s\nParameters %s", inputs, values), nil
 }
 
 func (p *Platform) BuildCall(c Contract, nonce, gas uint64, name string, params ...json.RawMessage) (Tx, error) {

@@ -79,11 +79,11 @@ a{color:#006c78;font-weight:600;text-underline-offset:4px}</style>
 <div id="edit"><h2>发送测试币</h2>
 <label>收款地址<textarea rows="2" id="to" placeholder="粘贴 64 位收款地址" spellcheck="false"></textarea></label>
 <label>转账金额 · GCK<input id="amount" inputmode="decimal" placeholder="正数，最多 18 位小数"></label>
-<button class="primary" id="prepare">下一步 · 核对转账</button></div>
-<div id="review" hidden><h2>核对转账</h2><div id="summary"></div><button class="primary" id="confirm" disabled>使用 SPC 确认支付</button><button id="cancel" disabled>返回修改</button></div>
+<button class="primary" id="prepare">下一步 · 核对转账</button><details><summary>开发网合约（需配套构建并启用）</summary><p>调用本钱包的原包合约时，在 CALL JSON 中添加 "RawDeployID":"成功部署的交易 ID"。仅限本次服务运行期间最近 8 笔部署。省略此字段走源码查询。</p><label>合约请求 JSON<textarea id="contract" rows="6"></textarea></label><button id="previewContract">核对合约交易</button></details></div>
+<div id="review" hidden><h2>核对交易</h2><div id="summary"></div><button class="primary" id="confirm" disabled>使用 SPC 确认支付</button><button id="cancel" disabled>返回修改</button></div>
 </div>
 <div id="fundBox" hidden><h2>领取测试币</h2><p>每次领取 10,000 GCK。同一地址每分钟可领一次，仅供本地测试。</p><button class="primary" id="fund">领取 10,000 GCK</button></div>
-<div id="txBox" hidden><h2>交易回执</h2><label>交易 ID<input id="tx" placeholder="粘贴交易 ID"></label><button id="receipt">查询状态</button><output id="result"></output><a hidden id="detailLink">查看交易详情 ↗</a></div>
+<div id="txBox" hidden><h2>交易回执</h2><label>执行片号<input id="receiptShard" value="1"></label><label>交易 ID<input id="tx" placeholder="粘贴交易 ID"></label><button id="receipt">查询状态</button><output id="result"></output><a hidden id="detailLink">查看交易详情 ↗</a></div>
 </div></div>
 <output id="status" role="status"></output>
 <footer>仅限本地测试 · 请勿使用真实资产</footer>

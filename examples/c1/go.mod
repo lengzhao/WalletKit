@@ -11,6 +11,7 @@ require (
 	github.com/lengzhao/GoChainKit v0.2.0
 	github.com/lengzhao/WalletKit v0.1.0
 	github.com/lengzhao/WalletKit/chains/gochainkit v0.0.0
+	github.com/lengzhao/vm v0.3.0
 )
 
 require (
@@ -23,7 +24,6 @@ require (
 	github.com/holiman/uint256 v1.3.2 // indirect
 	github.com/lengzhao/binary v0.4.0 // indirect
 	github.com/lengzhao/pluginkit v0.2.1 // indirect
-	github.com/lengzhao/vm v0.3.0 // indirect
 	github.com/philhofer/fwd v1.2.0 // indirect
 	github.com/tinylib/msgp v1.6.4 // indirect
 	github.com/x448/float16 v0.8.4 // indirect

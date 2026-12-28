@@ -26,8 +26,8 @@ function credentialJSON(c) {
 }
 const show = (id,value) => $(id).textContent=value
 let token, pending, busy=false
-async function api(op,body={}){
-  const res=await fetch('/'+op,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({token,...body})})
+async function api(op,body={},contractJSON){
+  const res=await fetch('/'+op,{method:'POST',headers:{'Content-Type':'application/json'},body:contractJSON===undefined?JSON.stringify({token,...body}):`{"token":${JSON.stringify(token)},"contract":${contractJSON}}`})
   if(!res.ok) throw Error(await res.text())
   return res.json()
 }
@@ -100,19 +100,24 @@ for(const id of ['create','restore'])action(id,async()=>{
 })
 action('lock',()=>location.reload())
 action('refresh',async()=>{await refresh();return '余额已更新'})
-function submitted(a){
+function submitted(a,shard=1){
+  $('receiptShard').value=String(shard)
   $('tx').value=a.id
   if(browser){
     panel('tx')
     show('result','正在查询链上回执…')
-    void lookup(a.id,true)
+    void lookup(a.id,shard,true)
     return '已提交，可在下方查看回执。'
   }
   show('result',JSON.stringify(a,null,2))
   return '网关状态 '+a.status+'，请稍后查回执和余额'
 }
 action('fund',async()=>submitted(await api('faucet')))
-action('receipt',()=>lookup($('tx').value.trim()))
+action('receipt',()=>{
+  const raw=$('receiptShard').value.trim()
+  if(!/^[1-9]\d*$/.test(raw)||!Number.isSafeInteger(Number(raw)))throw Error('请输入有效的正整数片号')
+  return lookup($('tx').value.trim(),Number(raw))
+})
 function invalidate(){
   const old=pending
   pending=null
@@ -153,13 +158,35 @@ ${to}
 ${b.chain}`)
   return '请核对后点击 SPC 确认。若弹窗金额或费用显示不完整，请取消。'
 })
+$('contract').oninput=invalidate
+action('previewContract',async()=>{
+  await invalidate()
+  const draft=$('contract').value
+  const input=JSON.parse(draft,(_,v)=>{
+    if(typeof v==='number'&&!Number.isSafeInteger(v))throw Error('大整数及小数请用字符串')
+    return v
+  })
+  if(!Number.isSafeInteger(input.Shard)||input.Shard<=0||!Number.isSafeInteger(input.Gas)||input.Gas<=0)
+    throw Error('无效片号或 Gas')
+  const b=await api('prepare',{},draft)
+  const r=b.payment
+  try{
+    if(!b.review || !b.review.startsWith(r.payeeName+'\n') ||
+      !r.payeeName.startsWith(input.Op+' ') || r.total.currency!=='GCK' ||
+      coins(String(units(r.total.value)))!==r.total.value ||
+      !b.review.includes('\nMax debit '+r.total.value+' GCK\n'))throw Error('合约金额或展示不一致')
+  }catch(e){await api('cancel',{id:b.id});throw e}
+  pending={...b,draft,shard:input.Shard}
+  show('summary',b.review)
+  return '请核对全部参数、核对码及扣款上限。显示不完整请取消。'
+})
 action('confirm',async()=>{
-  const {id,payment:r}=pending
+  const {id,payment:r,draft,shard=1}=pending
   pending=null
   let response, sent=false
   try{
     if(!globalThis.PaymentRequest)throw Error(unsupported)
-    if($('to').value.trim()!==r.payeeName||coins(String(units($('amount').value)))!==r.total.value)throw Error('输入已改变')
+    if(draft!==undefined ? $('contract').value!==draft : $('to').value.trim()!==r.payeeName||coins(String(units($('amount').value)))!==r.total.value)throw Error('输入已改变')
     const data={credentialIds:r.credentialIds.map(b64u.dec),challenge:b64u.dec(r.challenge),rpId:r.rpId,instrument:r.instrument,timeout:r.timeout,payeeName:r.payeeName}
     const pr=new PaymentRequest([{supportedMethods:'secure-payment-confirmation',data}],{total:{label:'Total',amount:r.total}})
     if(pr.canMakePayment && !await pr.canMakePayment())throw Error(unsupported)
@@ -168,7 +195,7 @@ action('confirm',async()=>{
     sent=true
     const result=await api('submit',{id,credential})
     await response.complete('success').catch(()=>{})
-    return submitted(result)
+    return submitted(result,shard)
   }catch(e){
     if(response)await response.complete('fail').catch(()=>{})
     if(sent)throw Error('请先核对提交状态：'+e.message)
@@ -202,22 +229,22 @@ async function refresh(){
   return b.balance
 }
 let version=0
-async function lookup(id,auto=false){
+async function lookup(id,shard,auto=false){
   const v=++version
   if(!/^[0-9a-f]{64}$/i.test(id))throw Error('请输入完整的 64 位交易 ID')
 
   if(browser){
     $('detailLink').href='#explorer/tx/'+id
-    $('detailLink').hidden=false
+    $('detailLink').hidden=shard!==1
   }
   for(let n=0;n<(auto?30:1);n++){
     if(auto)await new Promise(resolve=>setTimeout(resolve,2000))
     if(version!==v)return
     let r
-    try{r=await api('receipt',{id})}
+    try{r=await api('receipt',{id,shard})}
     catch(e){
-      if(auto&&n<29)continue
       if(version!==v)return
+      if(auto&&n<29)continue
       show('result','暂时查不到回执，请稍后再查。')
       if(!auto)throw Error('请核对交易 ID，刚提交的交易可能还在等待打包。')
       return
@@ -225,7 +252,11 @@ async function lookup(id,auto=false){
     if(version!==v)return
     if(r.receipt){
       const a=r.receipt
-      show('result',(a.status==='success'?'执行成功':'执行状态 · '+a.status)+'\n手续费  '+coins(a.fee)+' GCK')
+      const local=r.localDeploy && a.status==='success' && /^contract_[0-9a-f]{64}$/.test(a.contract)
+      const hint=local?'\n复制到合约请求，填写方法、参数和 Gas 后核对：\n'+JSON.stringify({
+        Shard:shard,Op:'CALL',RawDeployID:id.toLowerCase(),Target:a.contract.slice(9),Method:'',Params:[],Gas:0
+      }):''
+      show('result',(a.status==='success'?'执行成功':'执行状态 · '+a.status)+'\n手续费  '+coins(a.fee)+' GCK'+hint)
       if(token)await refresh().catch(()=>show('balance','—'))
       return
     }
@@ -234,7 +265,7 @@ async function lookup(id,auto=false){
 }
 if(browser){
   for(const t of ['send','fund','tx'])$(t+'Tab').onclick=()=>panel(t)
-  $('tx').oninput=()=>{version++;$('detailLink').hidden=true;show('result','')}
+  $('tx').oninput=$('receiptShard').oninput=()=>{version++;$('detailLink').hidden=true;show('result','')}
   action('copy',async()=>{await navigator.clipboard.writeText($('address').textContent);return '已复制收款地址'})
 }
 

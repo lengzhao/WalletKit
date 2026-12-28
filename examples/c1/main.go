@@ -13,6 +13,7 @@ import (
 	"image"
 	"image/color"
 	"image/png"
+	"io"
 	"log"
 	"net/http"
 	"os"
@@ -23,6 +24,7 @@ import (
 
 	"github.com/go-webauthn/webauthn/protocol"
 	"github.com/go-webauthn/webauthn/webauthn"
+	query "github.com/lengzhao/GoChainKit/cap/query/account"
 	accountclient "github.com/lengzhao/GoChainKit/client/account"
 	"github.com/lengzhao/GoChainKit/client/gateway"
 	"github.com/lengzhao/GoChainKit/common/asset"
@@ -56,14 +58,17 @@ type pending struct {
 	payment wallet.SPCPayment
 }
 type server struct {
-	gw       *gateway.Gateway
-	mu       sync.Mutex
-	requests map[string]pending
-	next     time.Time
-	claims   map[string]time.Time
+	deployments []query.Signed
+	gw          *gateway.Gateway
+	mu          sync.Mutex
+	requests    map[string]pending
+	next        time.Time
+	claims      map[string]time.Time
 }
 type object map[string]any
 type request struct {
+	Contract       *contractInput
+	Shard          uint64
 	Token          string
 	Meta           metadata
 	ID, To, Amount string
@@ -93,19 +98,26 @@ func (s *server) take(id string) (pending, error) {
 func (s *server) call(ctx context.Context, op string, q request) (any, error) {
 	switch op {
 	case "receipt":
+		if q.Shard == 0 {
+			q.Shard = 1
+		}
 		if _, e := asset.ParseAddress(q.ID); e != nil {
 			return nil, errors.New("invalid transaction ID")
 		}
-		st, e := s.gw.Transaction(ctx, q.ID, 1)
+		st, e := s.gw.Transaction(ctx, q.ID, q.Shard)
 		if e != nil || st.Status != "confirmed" {
 			return st, e
 		}
-		raw, e := s.gw.Wait(ctx, q.ID, 1)
+		raw, e := s.gw.Wait(ctx, q.ID, q.Shard)
 		if e != nil {
 			return nil, e
 		}
 		receipt, e := accountclient.DecodeReceipt(raw)
-		return object{"transaction": st, "receipt": receipt}, e
+		out := object{"transaction": st, "receipt": receipt}
+		if e == nil && receipt.Status == "success" && receipt.Contract != "" && s.deployment(receipt.ID).Shard == q.Shard {
+			out["localDeploy"] = true
+		}
+		return out, e
 	case "register", "login":
 		// Each ceremony gets its own store. Browser metadata is untrusted until UV succeeds.
 		store := passkey.NewMemStore()
@@ -186,9 +198,12 @@ func (s *server) call(ctx context.Context, op string, q request) (any, error) {
 		if e != nil {
 			return nil, e
 		}
-		admission, e := s.gw.Submit(ctx, tx)
+		admission, e := submit(ctx, s.gw, tx)
 		if e != nil {
 			return nil, fmt.Errorf("check %s before retry: %w", tx.ID, e)
+		}
+		if tx.Kind == "deploy" {
+			s.rememberDeploy(tx)
 		}
 		return admission, nil
 	}
@@ -209,6 +224,9 @@ func (s *server) call(ctx context.Context, op string, q request) (any, error) {
 	case "balance":
 		return s.gw.Account(ctx, 1, addr)
 	case "prepare":
+		if q.Contract != nil {
+			return s.contract(ctx, session.meta, pub, *q.Contract)
+		}
 		prepared, e := native.PrepareC1(ctx, s.gw, pub, q.To, q.Amount)
 		if e != nil {
 			return nil, e
@@ -281,9 +299,23 @@ func (s *server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "origin or type", 403)
 		return
 	}
+	limit := defaultBodyBytes
+	if r.URL.Path == "/prepare" {
+		limit = prepareBodyBytes
+	}
+	raw, err := io.ReadAll(http.MaxBytesReader(w, r.Body, int64(limit)))
+	var tooLarge *http.MaxBytesError
+	if errors.As(err, &tooLarge) {
+		http.Error(w, fmt.Sprintf("request exceeds %d bytes", limit), http.StatusRequestEntityTooLarge)
+		return
+	}
 	var q request
-	if json.NewDecoder(http.MaxBytesReader(w, r.Body, 65536)).Decode(&q) != nil {
+	if err != nil || json.Unmarshal(raw, &q) != nil {
 		http.Error(w, "invalid JSON", 400)
+		return
+	}
+	if len(raw) > defaultBodyBytes && q.Contract == nil {
+		http.Error(w, "transfer request exceeds 65536 bytes", http.StatusRequestEntityTooLarge)
 		return
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 15*time.Second)
