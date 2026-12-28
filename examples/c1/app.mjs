@@ -37,13 +37,16 @@ function action(id,fn){
     busy=true
     if(browser)$('status').classList.remove('error')
     show('status','处理中…')
-    document.querySelectorAll('input,textarea,button').forEach(x=>x.disabled=true)
+    document.querySelectorAll('input,textarea,select,button').forEach(x=>x.disabled=true)
     try{
       if(!token && !['create','restore','receipt','lock'].includes(id))throw Error('请先解锁')
       show('status',await fn() || '已完成')
     }catch(e){
       const errors={
         'invalid recipient':'请检查收款地址。',
+        'contract SPC disabled on this shard':'当前分片未开启此操作，请检查开发网配置和钱包构建版本。',
+        'unverified local raw deployment':'无法核实原包部署记录，请检查账户和部署回执。',
+        'contract not found':'当前分片未找到该合约。',
         'insufficient balance including fee':'余额不足，请预留手续费或先领取测试币。',
         'rate limited: 10s global, 60s per address':'领取过于频繁，请稍后重试。同一地址需间隔 60 秒。'
       }
@@ -52,11 +55,11 @@ function action(id,fn){
       }
       show('status',
         ['AbortError','NotAllowedError'].includes(e.name)?'已取消或超时，未提交':
-        e.name==='NotSupportedError'?'当前环境不支持设备支付，请使用支持 SPC 的浏览器。':errors[e.message]||e.message)
+        e.name==='NotSupportedError'?'当前环境不支持设备支付，请使用支持 SPC 的浏览器。':errors[e.message.trim()]||e.message)
     }
     finally{
       busy=false
-      document.querySelectorAll('input,textarea,button').forEach(x=>x.disabled=false)
+      document.querySelectorAll('input,textarea,select,button').forEach(x=>x.disabled=false)
       $('confirm').disabled=$('cancel').disabled=!pending
       $('create').disabled=$('restore').disabled=!!token
       if(browser)stage()
@@ -94,7 +97,7 @@ for(const id of ['create','restore'])action(id,async()=>{
   $('entry').hidden=true
   $('home').hidden=false
   const balance=await refresh().catch(()=>null)
-  if(browser)panel(balance==='0'?'fund':'send')
+  if(browser){renderLibrary();panel(balance==='0'?'fund':'send');setTimeout(handoff,0)}
   if(!globalThis.PaymentRequest)return unsupported
   return balance===null?'钱包已解锁，余额暂不可用，请刷新余额。':'钱包已解锁'
 })
@@ -146,6 +149,7 @@ action('prepare',async()=>{
   if(!/^[a-f0-9]{64}$/.test(to))throw Error('收款地址应为 64 位小写十六进制字符')
   const b=await api('prepare',{to,amount})
   if(b.payment.payeeName!==to||b.payment.total.currency!=='GCK'||b.payment.total.value!==amount)throw Error('交易内容不一致')
+  if(browser)$('reviewTitle').hidden=true
   pending=b
   show('summary',`收款地址
 ${to}
@@ -159,7 +163,8 @@ ${b.chain}`)
   return '请核对后点击 SPC 确认。若弹窗金额或费用显示不完整，请取消。'
 })
 $('contract').oninput=invalidate
-action('previewContract',async()=>{
+action('previewContract',previewContract)
+async function previewContract(){
   await invalidate()
   const draft=$('contract').value
   const input=JSON.parse(draft,(_,v)=>{
@@ -176,10 +181,15 @@ action('previewContract',async()=>{
       coins(String(units(r.total.value)))!==r.total.value ||
       !b.review.includes('\nMax debit '+r.total.value+' GCK\n'))throw Error('合约金额或展示不一致')
   }catch(e){await api('cancel',{id:b.id});throw e}
+  if(browser){
+    const name={PUBLISH:'发布源码',DEPLOY:'部署合约包',CALL:'调用合约'}[input.Op]
+    show('reviewTitle',name+' · 分片 '+input.Shard+' · 最多扣除 '+r.total.value+' GCK')
+    $('reviewTitle').hidden=false
+  }
   pending={...b,draft,shard:input.Shard}
   show('summary',b.review)
   return '请核对全部参数、核对码及扣款上限。显示不完整请取消。'
-})
+}
 action('confirm',async()=>{
   const {id,payment:r,draft,shard=1}=pending
   pending=null
@@ -213,14 +223,18 @@ function select(ids,current){
   }
 }
 function panel(tab){
-  select(['send','fund','tx'],tab)
-  for(const id of ['send','fund','tx'])$(id+'Box').hidden=id!==tab
+  select(tabs,tab)
+  for(const id of tabs)$(id+'Box').hidden=id!==tab
   show('status','')
 }
 function stage(){
   $('edit').hidden=!!pending
   $('review').hidden=!pending
-  if(browser)for(const id of ['fundTab','txTab','fund'])$(id).disabled=!!pending
+  if(browser){
+    $('workspace').hidden=!!pending
+    for(const id of tabs)$(id+'Tab').disabled=!!pending
+    if(pending)$('summary').scrollTop=0
+  }
 }
 async function refresh(){
   const b=await api('balance')
@@ -228,12 +242,172 @@ async function refresh(){
   show('network','Shard 1 · nonce '+b.nonce+' · '+b.at)
   return b.balance
 }
+let snapshot, rawID=''
+const tabs=['send','fund','contract','tx']
+const hex64=/^[0-9a-f]{64}$/
+function positive(id){
+  const v=$(id).value.trim()
+  if(!/^[1-9]\d*$/.test(v)||!Number.isSafeInteger(Number(v)))throw Error('片号和 Gas 必须是有效正整数')
+  return Number(v)
+}
+function resetForm(){
+  snapshot=null
+  rawID=''
+  $('loaded').hidden=true
+  $('execute').hidden=$('mode').value==='CALL'
+  $('allowance').value=''
+  show('answer','')
+}
+function mode(op){
+  $('mode').value=op
+  $('callFields').hidden=op!=='CALL'
+  $('publishFields').hidden=op!=='PUBLISH'
+  $('deployFields').hidden=op!=='DEPLOY'
+  $('gas').value=op==='DEPLOY'?'15000000':'3000000'
+  resetForm()
+}
+function renderLibrary(item){
+  const key='c1.contracts.'+$('address').textContent
+  let list=[]
+  try{
+    list=JSON.parse(localStorage.getItem(key)||'[]').filter(x=>x&&hex64.test(x.target)&&Number.isSafeInteger(x.shard)&&x.shard>0)
+  }catch{}
+  if(item){
+    list=[item,...list.filter(x=>x.target!==item.target||x.shard!==item.shard)].slice(0,20)
+    try{localStorage.setItem(key,JSON.stringify(list))}catch{}
+  }
+  $('library').replaceChildren()
+  for(const {target,shard,raw} of list){
+    const b=document.createElement('button')
+    b.textContent='分片 '+shard+'　'+target.slice(0,10)+'…'+target.slice(-8)+'　↗'
+    b.title=target
+    b.onclick=()=>{if(!busy&&!pending)openContract(shard,target,raw)}
+    $('library').append(b)
+  }
+}
+function openContract(shard,target,raw){
+  panel('contract')
+  mode('CALL')
+  rawID=raw||''
+  $('target').value=target
+  $('shard').value=String(shard)
+  $('loadContract').click()
+}
+function fields(){
+  const f=snapshot.methods[$('method').selectedIndex]
+  $('params').replaceChildren()
+  show('answer','')
+  $('limit').hidden=f.View
+  $('allowance').value=''
+  show('runMethod',f.View?'读取结果':snapshot.write?'下一步 · 核对合约交易':'当前分片未启用合约写入')
+  $('execute').hidden=!f.View&&!snapshot.write
+  if($('execute').hidden)show('answer','当前开发网未启用该分片的合约写入。')
+  for(const [i,p] of (f.Inputs||[]).entries()){
+    const label=document.createElement('label')
+    label.textContent=(p.Name||'参数 '+(i+1))+' · '+p.Type
+    const input=document.createElement('input')
+    input.placeholder=p.Type==='string'?'输入文本':/^(u?int)/.test(p.Type)?'输入整数':p.Type==='bool'?'true 或 false':p.Type==='[]byte'?'Base64':'输入 JSON 值'
+    label.append(input)
+    $('params').append(label)
+  }
+}
+async function loadContract(){
+  const raw=rawID
+  resetForm()
+  rawID=raw
+  const target=$('target').value.trim().toLowerCase().replace(/^contract_/,'')
+  const shard=positive('shard')
+  if(!hex64.test(target))throw Error('请检查合约地址')
+  const info=await api('inspect',{contract:{Shard:shard,Target:target,RawDeployID:raw}})
+  snapshot={...info,shard,target,raw}
+  renderLibrary({target,shard,raw})
+  $('contractLink').hidden=!!raw
+  $('loaded').hidden=false
+  $('contractLink').href='#explorer/contracts?shard='+shard+'&address='+target
+  show('contractState',info.status==='Active'?'已激活':info.status)
+  $('methods').hidden=!info.methods?.length
+  if(!info.methods?.length)return '已保存地址，当前没有可调用的方法。'
+  $('method').replaceChildren(...info.methods.map(f=>new Option((f.View?'读取 · ':'写入 · ')+f.Name)))
+  fields()
+  return '接口已加载，请选择方法。'
+}
+function param(type,v){
+  if(type==='string'||type==='[]byte')return v
+  if(/^u?int\d*$/.test(type)&&/^-?\d+$/.test(v))return v
+  return JSON.parse(v,(_,n)=>{
+    if(typeof n==='number'&&!Number.isSafeInteger(n))throw Error('大整数请加双引号')
+    return n
+  })
+}
+async function runMethod(){
+  const q={Op:$('mode').value,Shard:positive('shard'),Gas:positive('gas')}
+  if(q.Op==='CALL'){
+    if(!snapshot||snapshot.shard!==q.Shard)throw Error('请重新导入合约')
+    const f=snapshot.methods[$('method').selectedIndex]
+    q.Target=snapshot.target
+    q.RawDeployID=snapshot.raw
+    q.Method=f.Name
+    q.ABIHash=snapshot.hash
+    q.Params=Array.from($('params').querySelectorAll('input'),(input,i)=>param(f.Inputs[i].Type,input.value))
+    if(f.View){
+      const r=await api('view',{contract:{...q,At:snapshot.at}})
+      show('answer',JSON.stringify(r.value,null,2)+'\n锚点 '+r.at)
+      return '读取完成，未发起交易。'
+    }
+    q.Allowance=$('allowance').value.trim()||'0'
+  }else if(q.Op==='PUBLISH'){
+    q.Source=$('source').value
+    if(!q.Source.trim())throw Error('请先上传或粘贴源码')
+  }else{
+    const file=$('codeFile').files[0]
+    if(!file||!file.size||file.size>2097152)throw Error('请选择不超过 2 MiB 的合约包')
+    const data=new Uint8Array(await file.arrayBuffer())
+    let hex=''
+    for(const n of data)hex+=n.toString(16).padStart(2,'0')
+    q.Code=hex
+  }
+  $('contract').value=JSON.stringify(q)
+  return previewContract()
+}
+function handoff(){
+  const send=location.hash.match(/^#send\/([a-f0-9]{64})$/i)
+  const call=location.hash.match(/^#contract\/([1-9]\d*)\/([a-f0-9]{64})$/i)
+  if(!send&&!call)return
+  if(!token){show('hint','请先连接钱包，继续处理浏览器中的请求。');return}
+  history.replaceState(null,'','#wallet')
+  if(pending||busy){show('status','请先处理当前交易，再从浏览器打开。');return}
+  if(send){
+    panel('send')
+    $('to').value=send[1].toLowerCase()
+    $('amount').value=''
+    $('amount').focus()
+  }else if(Number.isSafeInteger(Number(call[1])))openContract(Number(call[1]),call[2].toLowerCase())
+}
+if(browser){
+  action('loadContract',loadContract)
+  action('runMethod',runMethod)
+  $('method').onchange=fields
+  $('mode').onchange=()=>mode($('mode').value)
+  $('shard').oninput=$('target').oninput=resetForm
+  $('workspace').oninput=()=>{show('answer','');if(pending)invalidate().then(stage)}
+  $('source').oninput=()=>{$('sourceFile').value=''}
+  $('sourceFile').onchange=async()=>{
+    const file=$('sourceFile').files[0]
+    if(!file)return
+    $('source').value=''
+    if(file.size>2097152){show('status','文件过大');return}
+    const text=await file.text()
+    if(file===$('sourceFile').files[0]&&!pending)$('source').value=text
+  }
+}
+
 let version=0
 async function lookup(id,shard,auto=false){
   const v=++version
   if(!/^[0-9a-f]{64}$/i.test(id))throw Error('请输入完整的 64 位交易 ID')
 
   if(browser){
+    $('receiptContract').hidden=true
     $('detailLink').href='#explorer/tx/'+id
     $('detailLink').hidden=shard!==1
   }
@@ -253,10 +427,16 @@ async function lookup(id,shard,auto=false){
     if(r.receipt){
       const a=r.receipt
       const local=r.localDeploy && a.status==='success' && /^contract_[0-9a-f]{64}$/.test(a.contract)
-      const hint=local?'\n复制到合约请求，填写方法、参数和 Gas 后核对：\n'+JSON.stringify({
-        Shard:shard,Op:'CALL',RawDeployID:id.toLowerCase(),Target:a.contract.slice(9),Method:'',Params:[],Gas:0
-      }):''
-      show('result',(a.status==='success'?'执行成功':'执行状态 · '+a.status)+'\n手续费  '+coins(a.fee)+' GCK'+hint)
+      if(a.status==='success'&&/^contract_[0-9a-f]{64}$/.test(a.contract)){
+        const target=a.contract.slice(9)
+        $('receiptContract').hidden=false
+        const raw=local?id.toLowerCase():''
+        show('receiptContract',local?'调用已部署的合约':'打开合约')
+        renderLibrary({target,shard,raw})
+        $('receiptContract').onclick=()=>openContract(shard,target,raw)
+      }
+      const address=a.contract?'\n合约  '+a.contract:''
+      show('result',(a.status==='success'?'执行成功':'执行状态 · '+a.status)+'\n手续费  '+coins(a.fee)+' GCK'+address)
       if(token)await refresh().catch(()=>show('balance','—'))
       return
     }
@@ -264,8 +444,8 @@ async function lookup(id,shard,auto=false){
   }
 }
 if(browser){
-  for(const t of ['send','fund','tx'])$(t+'Tab').onclick=()=>panel(t)
-  $('tx').oninput=$('receiptShard').oninput=()=>{version++;$('detailLink').hidden=true;show('result','')}
+  for(const t of tabs)$(t+'Tab').onclick=()=>panel(t)
+  $('tx').oninput=$('receiptShard').oninput=()=>{version++;$('receiptContract').hidden=true;$('detailLink').hidden=true;show('result','')}
   action('copy',async()=>{await navigator.clipboard.writeText($('address').textContent);return '已复制收款地址'})
 }
 
@@ -273,12 +453,13 @@ if(browser){
 if(browser){
   const origin='http://localhost:18727'
   const frame=$('chain')
-  const valid=path=>typeof path==='string' && /^\/(?:tx\/[a-f0-9]{64}|address\/[a-f0-9]{64}|block\/[a-f0-9]+|search\?q=[^#]*)?$/i.test(path)
+  const valid=path=>typeof path==='string' && /^\/(?:tx\/[a-f0-9]{64}|address\/[a-f0-9]{64}|block\/[a-f0-9]+|search\?q=[^#]*|contracts(?:\?[^#]*)?)?$/i.test(path)
   function route(){
     const path=location.hash.startsWith('#explorer/')?location.hash.slice(9):''
     frame.hidden=!valid(path)
     $('wallet').hidden=!frame.hidden
     if(!frame.hidden)frame.src=origin+path
+    else handoff()
   }
   window.addEventListener('message',event=>{
     if(event.origin===origin && event.source===frame.contentWindow && !frame.hidden && valid(event.data)){

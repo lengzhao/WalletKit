@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"crypto/rand"
+	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -28,6 +29,7 @@ const (
 )
 
 type contractInput struct {
+	At, ABIHash                                                    string
 	RawDeployID                                                    string
 	Shard                                                          uint64
 	Op, Target, Method, Allowance, Source, Compiler, Runtime, Code string
@@ -104,6 +106,9 @@ func (s *server) contract(ctx context.Context, m metadata, pub []byte, q contrac
 		if err != nil {
 			return nil, err
 		}
+		if q.ABIHash != "" && q.ABIHash != c.Meta.ABIHash {
+			return nil, errors.New("合约接口已更新，请重新导入")
+		}
 		snapshot = &c
 		platform := kit.Platform{Platform: p.Platform, Shards: []kit.Shard{kit.Shard(*sh)}}
 		call, err := platform.BuildCall(c, tx.Nonce, q.Gas, q.Method, q.Params...)
@@ -112,6 +117,10 @@ func (s *server) contract(ctx context.Context, m metadata, pub []byte, q contrac
 		}
 		tx.Call = account.Call{Contract: target, Method: call.Method, Args: call.Args, GasLimit: call.GasLimit}
 	case "PUBLISH":
+		if q.Compiler == "" && q.Runtime == "" {
+			q.Compiler = fmt.Sprintf("%x", sha256.Sum256([]byte("gck/source/compiler/v1")))
+			q.Runtime = fmt.Sprintf("%x", sha256.Sum256([]byte("gck/source/runtime/v1")))
+		}
 		compiler, err := kit.ParseAddress(q.Compiler)
 		if err != nil {
 			return nil, err

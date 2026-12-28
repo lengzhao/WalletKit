@@ -219,6 +219,8 @@ func (s *server) call(ctx context.Context, op string, q request) (any, error) {
 	}
 	addr, _ := wallet.SPCAddress(pub)
 	switch op {
+	case "inspect", "view":
+		return s.inspect(ctx, op, pub, q.Contract)
 	case "faucet":
 		return s.fund(ctx, hex.EncodeToString(addr[:]))
 	case "balance":

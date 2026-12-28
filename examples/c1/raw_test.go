@@ -166,6 +166,19 @@ func TestRawRelay(t *testing.T) {
 		return signed.ID
 	}
 	dep := submit(prepare(contractInput{Shard: 1, Op: "DEPLOY", Code: hex.EncodeToString(code), Gas: 15000000}))
+	info, err := s.inspect(t.Context(), "inspect", pub, &contractInput{Shard: 1, Target: target, RawDeployID: dep})
+	if err != nil {
+		t.Fatal(err)
+	}
+	found := false
+	for _, f := range info.(object)["methods"].([]methodInfo) {
+		if f.Name == "Relay" && !f.View {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatal("missing Relay method")
+	}
 	q := contractInput{Shard: 1, Op: "CALL", RawDeployID: dep, Target: target, Method: "Relay", Gas: 3000000, Params: []json.RawMessage{json.RawMessage(`"` + peer + `"`)}}
 	for _, m := range []string{"chain", "pending", "failed", "wrongID", "shard", "index", "block", "missing", "unknown", "target", "params", "method", "source"} {
 		t.Run(m, func(t *testing.T) {

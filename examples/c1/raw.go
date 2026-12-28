@@ -54,7 +54,15 @@ type rawSnapshot struct {
 	function        abi.Function
 }
 
-func (s *server) rawCall(ctx context.Context, p *query.Platform, pub []byte, q contractInput, target [32]byte) (*rawSnapshot, error) {
+type rawPackage struct {
+	data      []byte
+	functions []abi.Function
+	anchor    string
+	sender    [32]byte
+	chain     string
+}
+
+func (s *server) verifiedPackage(ctx context.Context, p *query.Platform, pub []byte, q contractInput, target [32]byte) (*rawPackage, error) {
 	d := s.deployment(q.RawDeployID)
 	chain := p.ChainID(q.Shard)
 	tx, e := wallet.DecodeSigned(d)
@@ -89,8 +97,16 @@ func (s *server) rawCall(ctx context.Context, p *query.Platform, pub []byte, q c
 	if e != nil || integrity.Digest(data) != a.Manifest.ABISHA256 || json.Unmarshal(data, &spec) != nil || spec.Version != 3 {
 		return nil, errRaw
 	}
+	anchor := fmt.Sprintf("Deploy %s nonce %d success\nAnchor %q index %d\nPackage SHA256 %s\nManifest SHA256 %s\nWasm SHA256 %s\nABI SHA256 %s", d.ID, tx.Nonce, r.BlockID, r.Index, integrity.Digest(tx.Args), a.ManifestSHA256, a.Manifest.BinarySHA256, a.Manifest.ABISHA256)
+	return &rawPackage{data, spec.Functions, anchor, tx.Sender(), string(chain)}, nil
+}
+func (s *server) rawCall(ctx context.Context, p *query.Platform, pub []byte, q contractInput, target [32]byte) (*rawSnapshot, error) {
+	pkg, e := s.verifiedPackage(ctx, p, pub, q, target)
+	if e != nil {
+		return nil, e
+	}
 	var f abi.Function
-	for _, fn := range spec.Functions {
+	for _, fn := range pkg.functions {
 		if fn.Name == q.Method {
 			if f.Name != "" {
 				return nil, errRaw
@@ -105,8 +121,7 @@ func (s *server) rawCall(ctx context.Context, p *query.Platform, pub []byte, q c
 	if e != nil {
 		return nil, e
 	}
-	anchor := fmt.Sprintf("Deploy %s nonce %d success\nAnchor %q index %d\nPackage SHA256 %s\nManifest SHA256 %s\nWasm SHA256 %s\nABI SHA256 %s", d.ID, tx.Nonce, r.BlockID, r.Index, integrity.Digest(tx.Args), a.ManifestSHA256, a.Manifest.BinarySHA256, a.Manifest.ABISHA256)
-	return &rawSnapshot{shard: q.Shard, genesis: string(chain), sender: tx.Sender(), anchor: anchor, function: f, call: account.Call{Contract: target, Method: f.Name, GasLimit: q.Gas, Args: args}}, nil
+	return &rawSnapshot{shard: q.Shard, genesis: pkg.chain, sender: pkg.sender, anchor: pkg.anchor, function: f, call: account.Call{Contract: target, Method: f.Name, GasLimit: q.Gas, Args: args}}, nil
 }
 
 func checkedPackage(ctx context.Context, code []byte, target [32]byte) (*capartifact.Artifact, error) {

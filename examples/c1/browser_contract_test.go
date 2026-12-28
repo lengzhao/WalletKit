@@ -125,6 +125,10 @@ const calls=[]
 globalThis.fetch=async(path,opts)=>{
  if(path==="/balance")return Response.json({balance:"1"})
  if(path==="/receipt")return Response.json({localDeploy:true,receipt:{status:"success",fee:"1",contract:"contract_"+target}})
+ if(path==="/inspect"){
+   if(JSON.parse(opts.body).contract.RawDeployID!==id)throw Error("wrong deployment")
+   return Response.json({methods:[{Name:"Relay",Inputs:[{Type:"string"}]}],write:true})
+ }
  calls.push(path)
  if(path==="/cancel")return Response.json({})
  const q=JSON.parse(opts.body).contract
@@ -133,11 +137,64 @@ globalThis.fetch=async(path,opts)=>{
  return Response.json({id:"test",review:payeeName+"\nMax debit 1 GCK\nDeploy "+id,payment:{payeeName,total:{currency:"GCK",value:"1"}}})
 }
 await lookup(id,1)
-const draft=JSON.parse($("result").textContent.split("\n").at(-1))
-$("contract").value=JSON.stringify({...draft,Gas:3000000,Method:"Relay",Params:["contract_"+"ef".repeat(32)]})
-await $("previewContract").onclick()
+$("receiptContract").click()
+while(busy)await new Promise(r=>setTimeout(r,5))
+$("params").querySelector("input").value="contract_"+"ef".repeat(32)
+await $("runMethod").onclick()
 if(!$("summary").textContent.includes(id))throw Error("review")
 await $("cancel").onclick()
 if(calls.join()==="/prepare,/cancel")document.title="PASS raw selection"
+`)
+}
+
+func TestChromeWalletLinks(t *testing.T) {
+	runChromePage(t, "PASS wallet links", `
+token="test"
+$("entry").hidden=true
+$("home").hidden=false
+const addr="de".repeat(32)
+const seen=[]
+globalThis.fetch=async(path,opts)=>{
+ const q=JSON.parse(opts.body).contract
+ seen.push(path)
+ if(path==="/inspect"){
+   if(q.Target!==addr||q.Shard!==2)throw Error("import")
+   return Response.json({status:"Active",hash:"abc",at:"ff",write:true,methods:[
+     {Name:"Read",View:true,Inputs:[]},{Name:"Write",View:false,Inputs:[{Name:"n",Type:"uint64"}]}]})
+ }
+ if(path==="/view")return Response.json({at:q.At,value:"18446744073709551615"})
+ if(path==="/cancel")return Response.json({})
+ if(path!=="/prepare")throw Error("unexpected submission")
+ if(q.Op==="CALL"&&(q.Params[0]!=="18446744073709551615"||q.ABIHash!=="abc"))throw Error("lost input")
+ if(q.Op==="DEPLOY"&&q.Code!=="00ff")throw Error("package")
+ if(q.Op==="PUBLISH"&&q.Source!=="package contract")throw Error("source")
+ const payeeName=q.Op+" deadbeef "+addr
+ return Response.json({id:"id",review:payeeName+"\nMax debit 1 GCK\n",payment:{payeeName,total:{currency:"GCK",value:"1"}}})
+}
+history.replaceState(null,"","#send/"+addr)
+handoff()
+if($("to").value!==addr||$("amount").value||seen.length)throw Error("send handoff")
+history.replaceState(null,"","#contract/2/"+addr)
+handoff()
+while(busy)await new Promise(r=>setTimeout(r,5))
+await $("runMethod").onclick()
+if(!$("answer").textContent.includes("18446744073709551615"))throw Error("view")
+$("method").selectedIndex=1
+$("method").onchange()
+$("params").querySelector("input").value="18446744073709551615"
+for(const op of ["CALL","PUBLISH","DEPLOY"]){
+ if(op!=="CALL")mode(op)
+ if(op==="PUBLISH")$("source").value="package contract"
+ if(op==="DEPLOY"){
+  const files=new DataTransfer()
+  files.items.add(new File([new Uint8Array([0,255])],"code"))
+  $("codeFile").files=files.files
+ }
+ await $("runMethod").onclick()
+ if($("review").hidden||!$("summary").textContent.startsWith(op))throw Error("review")
+ await $("cancel").onclick()
+ if($("workspace").hidden)throw Error("back")
+}
+if(seen.join()==="/inspect,/view,/prepare,/cancel,/prepare,/cancel,/prepare,/cancel")document.title="PASS wallet links"
 `)
 }
