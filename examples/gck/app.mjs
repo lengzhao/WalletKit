@@ -136,6 +136,11 @@ export function coins(raw){
   const fraction=digits.slice(-18).replace(/0+$/,'')
   return digits.slice(0,-18)+(fraction?'.'+fraction:'')
 }
+// Round the display only. All amounts and signing requests keep 18 decimals.
+export function balanceText(raw){
+  const cents=(BigInt(raw)+5n*10n**15n)/10n**16n
+  return (cents/100n)+'.'+String(cents%100n).padStart(2,'0')
+}
 export function units(value){
   if(!/^\d+(?:\.\d{1,18})?$/.test(value))throw Error('请输入正十进制 GCK 金额，最多 18 位小数')
   const [whole,frac='']=value.split('.')
@@ -238,8 +243,10 @@ function stage(){
 }
 async function refresh(){
   const b=await api('balance')
-  show('balance',coins(b.balance))
-  show('network','Shard 1 · nonce '+b.nonce+' · '+b.at)
+  const exact=coins(b.balance)+' GCK'
+  show('balance',balanceText(b.balance))
+  $('balance').title=exact
+  show('network','精确余额  '+exact+'\nShard 1 · nonce '+b.nonce+' · '+b.at)
   return b.balance
 }
 let snapshot, rawID=''
@@ -470,7 +477,7 @@ async function lookup(id,shard,auto=false){
         renderLibrary({target,shard,raw})
         $('receiptContract').onclick=()=>openContract(shard,target,raw)
       }
-      const address=a.contract?'\n合约  '+a.contract:''
+      const address=a.contract?'\n合约地址\n'+a.contract:''
       show('result',(a.status==='success'?'执行成功':'执行状态 · '+a.status)+'\n手续费  '+coins(a.fee)+' GCK'+address)
       if(token)await refresh().catch(()=>show('balance','—'))
       return

@@ -53,7 +53,10 @@ a{color:#006c78;font-weight:600;text-underline-offset:4px}
 #reviewTitle{display:block;padding:12px 16px;border-left:3px solid var(--blue);background:#eff5ef;border-radius:8px;font-weight:600;overflow-wrap:anywhere}
 #review #summary{max-height:52vh;overflow:auto}
 #contractBox details{border-top:1px solid var(--line);padding-top:14px}
-#receiptContract{display:block;margin-top:10px}
+#result{display:block;line-height:1.7;max-width:100%;user-select:text}
+#txBox .row{margin-top:12px}
+#network{display:block;margin-top:8px}
+#balance{font-variant-numeric:tabular-nums;line-height:1.2}
 nav a{padding:6px 0;border-bottom:2px solid transparent;color:var(--muted)}
 nav a[aria-current]{color:var(--blue);border-color:currentColor}
 #chain{margin-top:32px;overflow-wrap:anywhere}
@@ -128,7 +131,7 @@ nav a[aria-current]{color:var(--blue);border-color:currentColor}
 <div id="review" hidden><h2>核对交易</h2><output id="reviewTitle" hidden></output><div id="summary"></div><button class="primary" id="confirm" disabled>使用 SPC 确认支付</button><button id="cancel" disabled>返回修改</button></div>
 
 <div id="fundBox" hidden><h2>领取测试币</h2><p>每次领取 10,000 GCK。同一地址每分钟可领一次，仅供本地测试。</p><button class="primary" id="fund">领取 10,000 GCK</button></div>
-<div id="txBox" hidden><h2>交易回执</h2><label>执行片号<input id="receiptShard" value="1"></label><label>交易 ID<input id="tx" placeholder="粘贴交易 ID"></label><button id="receipt">查询状态</button><output id="result"></output><button hidden id="receiptContract">打开合约</button><a hidden id="detailLink">查看交易详情 ↗</a></div>
+<div id="txBox" hidden><h2>交易回执</h2><label>执行片号<input id="receiptShard" value="1"></label><label>交易 ID<input id="tx" placeholder="粘贴交易 ID"></label><button id="receipt">查询状态</button><output id="result" aria-live="polite"></output><div class="row"><button hidden id="receiptContract">打开合约</button><a hidden id="detailLink">查看交易详情 ↗</a></div></div>
 </div></div>
 <output id="status" role="status"></output>
 <footer>仅限本地测试 · 请勿使用真实资产</footer>

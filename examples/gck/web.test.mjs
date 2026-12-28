@@ -40,7 +40,10 @@ globalThis.PaymentRequest=class {
 }
 let meta
 globalThis.localStorage={getItem:()=>meta,setItem:(_,v)=>{meta=v}}
-const {units,coins,deploymentBytes}=await import('./app.mjs')
+const {units,coins,balanceText,deploymentBytes}=await import('./app.mjs')
+for(const [value,expected] of [['0','0.00'],['0.004999999999999999','0.00'],['0.005','0.01'],['9999.999999999999998395','10000.00'],['9007199254740993.12','9007199254740993.12']]){
+  assert.equal(balanceText(value==='0'?'0':String(units(value))),expected)
+}
 const {inflateRawSync}=await import('node:zlib')
 const pkg='contract-artifact-v1\0'+'a'.repeat(3*1024*1024)
 const zipped=await deploymentBytes(new File([pkg],'counter.pkg'))
@@ -117,7 +120,7 @@ async function settle(expected){
   for(let i=0;i<45;i++){
     await new Promise(resolve=>setTimeout(resolve,1000))
     await click('refresh')
-    if(els.balance.textContent==expected)return
+    if(els.balance.title===expected+' GCK')return
   }
   assert.fail('balance mismatch')
 }

@@ -261,3 +261,22 @@ await until(()=>$("mode").value==="DEPLOY")
 if(!pending&&$("gas").value==="15000000")document.title="PASS guide"
 `, "/#explorer/contracts")
 }
+
+func TestChromeReceiptLayout(t *testing.T) {
+	runChromePage(t, "PASS receipt layout", `
+token="test"
+$("entry").hidden=true
+$("home").hidden=false
+panel("tx")
+const addr="contract_"+"ef".repeat(32)
+globalThis.fetch=async path=>Response.json(path==="/balance"?{balance:"9999999999999999998395",nonce:1,at:"ff".repeat(32)}:{receipt:{status:"success",fee:"1605",contract:addr}})
+$("tx").value="ab".repeat(32)
+await $("receipt").onclick()
+for(const width of [960,700,320]){
+ $("wallet").style.width=width+"px"
+ const box=$("result").getBoundingClientRect()
+ if(box.top<=$("receipt").getBoundingClientRect().bottom||box.bottom>=$("receiptContract").getBoundingClientRect().top||$("result").scrollWidth>$("result").clientWidth)throw Error("overlap")
+}
+if($("balance").textContent==="10000.00"&&$("result").textContent.includes("0.000000000000001605 GCK")&&$("result").textContent.includes(addr))document.title="PASS receipt layout"
+`)
+}
