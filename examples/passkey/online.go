@@ -21,6 +21,7 @@ import (
 	"github.com/lengzhao/GoChainKit/keystore/secret"
 	kssigner "github.com/lengzhao/GoChainKit/keystore/signer"
 	"github.com/lengzhao/WalletKit/chains/gochainkit"
+	gckgw "github.com/lengzhao/WalletKit/chains/gochainkit/gateway"
 )
 
 // onlineConfig only refers to an encrypted local test key. Passwords are read
@@ -51,7 +52,7 @@ func readOnlineConfig(path string) (*onlineConfig, error) {
 	return &c, nil
 }
 
-func (c *onlineConfig) connect(ctx context.Context) (*gochainkit.Gateway, *gochainkit.Platform, *kssigner.Signer, error) {
+func (c *onlineConfig) connect(ctx context.Context) (*gckgw.Gateway, *gochainkit.Platform, *kssigner.Signer, error) {
 	u, err := url.Parse(c.Gateway)
 	if err != nil || u.Scheme != "http" || u.Host == "" || u.User != nil || u.RawQuery != "" || u.Fragment != "" || (u.Path != "" && u.Path != "/") {
 		return nil, nil, nil, errors.New("gateway must be a loopback http origin")
@@ -65,7 +66,7 @@ func (c *onlineConfig) connect(ctx context.Context) (*gochainkit.Gateway, *gocha
 		return nil, nil, nil, errors.New("keystore, key and passwordEnv are required")
 	}
 	// Redirects could leave loopback. The gateway has no redirect endpoints.
-	gw := &gochainkit.Gateway{Base: strings.TrimRight(c.Gateway, "/"), HTTP: &http.Client{Timeout: 5 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}}
+	gw := &gckgw.Gateway{Base: strings.TrimRight(c.Gateway, "/"), HTTP: &http.Client{Timeout: 5 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}}
 	p, err := gw.Platform(ctx)
 	if err != nil {
 		return nil, nil, nil, fmt.Errorf("connect gateway: %w", err)
@@ -183,7 +184,7 @@ func (s *server) prepareOnline(ctx context.Context, req txRequest) (gochainkit.T
 	}
 	var t gochainkit.Tx
 	if req.Source == "" && req.snapshot == nil {
-		t, err = makeTx(p, req)
+		t, err = p.BuildTransfer(req.Shard, req.Dst, req.To, req.Amount)
 	}
 	if err != nil {
 		return t, nil, err
@@ -266,7 +267,7 @@ func (s *server) contractDetail(w http.ResponseWriter, r *http.Request) {
 	}
 	c, err := s.gateway.Contract(r.Context(), id, addr, "")
 	if err != nil {
-		if errors.Is(err, gochainkit.ErrContractNotFound) {
+		if errors.Is(err, gckgw.ErrContractNotFound) {
 			w.Header().Set("Content-Type", "application/json")
 			w.WriteHeader(http.StatusNotFound)
 			reply(w, map[string]string{"error": fmt.Sprintf("当前分片 %d 未部署该合约", id)})

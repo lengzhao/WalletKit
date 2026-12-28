@@ -22,6 +22,7 @@ import (
 	"github.com/lengzhao/GoChainKit/keystore/secret"
 	"github.com/lengzhao/GoChainKit/model/account"
 	"github.com/lengzhao/WalletKit/chains/gochainkit"
+	gckgw "github.com/lengzhao/WalletKit/chains/gochainkit/gateway"
 	"github.com/lengzhao/WalletKit/internal/virtualauthn"
 	"github.com/lengzhao/WalletKit/passkey"
 )
@@ -78,7 +79,7 @@ func TestOnlineWallet(t *testing.T) {
 			fmt.Sscanf(r.URL.Path, "/v1/shards/%d/accounts/", &s)
 			w.Header().Set("X-Shard", strconv.FormatUint(s, 10))
 			parts := strings.Split(r.URL.Path, "/")
-			reply(w, gochainkit.AccountState{Address: parts[len(parts)-1], Balance: balances[s], Nonce: nonces[s]})
+			reply(w, gckgw.AccountState{Address: parts[len(parts)-1], Balance: balances[s], Nonce: nonces[s]})
 		case r.Method == "POST" && r.URL.Path == "/v1/transactions":
 			if rejectSubmit {
 				http.Error(w, "submission response unavailable", 503)
@@ -108,9 +109,9 @@ func TestOnlineWallet(t *testing.T) {
 			if e != nil {
 				t.Error(e)
 			}
-			reply(w, gochainkit.Admission{ID: fmt.Sprintf("%x", []byte(wrapped.ID())), Status: "pending"})
+			reply(w, gckgw.Admission{ID: fmt.Sprintf("%x", []byte(wrapped.ID())), Status: "pending"})
 		default:
-			reply(w, gochainkit.TxStatus{ID: strings.TrimPrefix(r.URL.Path, "/v1/transactions/"), Status: "pending"})
+			reply(w, gckgw.TxStatus{ID: strings.TrimPrefix(r.URL.Path, "/v1/transactions/"), Status: "pending"})
 		}
 	}))
 	defer backend.Close()
@@ -140,7 +141,7 @@ func TestOnlineWallet(t *testing.T) {
 		}
 	}
 	for _, s := range []uint64{2, 1, 2} {
-		var out gochainkit.AccountState
+		var out gckgw.AccountState
 		call("GET", fmt.Sprintf("/api/account?shard=%d", s), nil, 200, &out)
 		if out.Shard != s || out.Balance != balances[s] || out.Nonce != nonces[s] {
 			t.Fatalf("wrong shard state: %+v", out)
@@ -252,7 +253,7 @@ func TestOnlineRequiresSPCAndExplicitShard(t *testing.T) {
 	// Use the same handlers with a non-nil gateway; invalid requests must be
 	// rejected before a network lookup, not interpreted as shard zero.
 	p, _, _ := newPlatform()
-	s := &server{p: p, gateway: &gochainkit.Gateway{Base: "http://127.0.0.1:1"}}
+	s := &server{p: p, gateway: &gckgw.Gateway{Base: "http://127.0.0.1:1"}}
 	for _, body := range []string{
 		fmt.Sprintf(`{"purpose":"tx","mode":"spc","to":"%s","amount":1}`, bob),
 		fmt.Sprintf(`{"purpose":"tx","mode":"webauthn","to":"%s","amount":1,"shard":2}`, bob),

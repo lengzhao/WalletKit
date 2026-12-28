@@ -107,3 +107,19 @@ func checkOutbound(s Signed, t Tx, m *shardcap.Envelope) error {
 	}
 	return nil
 }
+
+// BuildTransfer quotes a local or cross-shard transfer. The caller assigns the nonce.
+func (p *Platform) BuildTransfer(shard uint64, dst *uint64, recipient string, amount uint64) (Tx, error) {
+	to, err := ParseAddress(recipient)
+	if err != nil {
+		return Tx{}, err
+	}
+	t := Tx{Kind: KindTransfer, Shard: account.ShardID(shard), To: to, Amount: amount}
+	if dst != nil && *dst != shard {
+		t.Kind, t.DstShard = KindXTransfer, account.ShardID(*dst)
+	}
+	if t.Fee, err = p.Quote(t); err != nil {
+		return Tx{}, err
+	}
+	return t, nil
+}

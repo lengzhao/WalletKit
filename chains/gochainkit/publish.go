@@ -1,14 +1,13 @@
 package gochainkit
 
 import (
-	"context"
 	"errors"
 	"fmt"
 
 	"github.com/lengzhao/GoChainKit/cap/asset"
 	"github.com/lengzhao/GoChainKit/model/account"
 	"github.com/lengzhao/GoChainKit/model/system"
-	"github.com/lengzhao/WalletKit"
+	walletkit "github.com/lengzhao/WalletKit"
 )
 
 type publishOp struct{ contractOp }
@@ -54,29 +53,4 @@ func (p *Platform) BuildPublish(shard, nonce uint64, source []byte, cfg account.
 		return Tx{}, e
 	}
 	return p.build(shard, nonce, KindPublish, c)
-}
-
-// CheckPublication only treats a missing contract record as an available address.
-// A missing ABI or source at an existing address must never enable a retry.
-func (g *Gateway) CheckPublication(ctx context.Context, t Tx) error {
-	if t.Kind != KindPublish || t.Shard == nil {
-		return walletkit.ErrUnauthorized
-	}
-	pub, err := account.DecodePublish(t.Args)
-	if err != nil {
-		return err
-	}
-	addr := pub.Address()
-	var c Contract
-	path := fmt.Sprintf("/v1/shards/%d/contracts/%x", *t.Shard, addr[:])
-	if err = g.do(ctx, "GET", path, nil, &c); err != nil {
-		if api, ok := err.(*APIError); ok && api.Status == 404 && api.Code == "not_found" {
-			return nil
-		}
-		return err
-	}
-	if c.At == "" || c.Meta.Address != fmt.Sprintf("%x", addr[:]) {
-		return fmt.Errorf("contract address or anchor mismatch")
-	}
-	return fmt.Errorf("合约已存在 %s，交易 %s，结算高度 %d，拒绝码 %d", c.Meta.Status, c.Meta.Transaction, c.Meta.Due, c.Meta.Code)
 }

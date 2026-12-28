@@ -51,8 +51,9 @@ func (t Tx) operation() operation {
 	}
 }
 
-func (t Tx) payment() bool {
-	_, ok := t.operation().(paymentReview)
+// IsTransfer reports whether the operation can use payment confirmation.
+func (t Tx) IsTransfer() bool {
+	_, ok := t.operation().(transferOp)
 	return ok
 }
 

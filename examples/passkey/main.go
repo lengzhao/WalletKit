@@ -1,5 +1,5 @@
 // Command passkey is a local demo for real-device drills: register passkeys,
-// approve a GoChainKit account v3 transfer either with an ordinary WebAuthn
+// approve a GoChainKit account v1 transfer either with an ordinary WebAuthn
 // passkey prompt or with the browser's native Secure Payment Confirmation
 // (SPC) dialog, sign it with a guarded GoChainKit keystore key, and observe
 // that tampering, replay, substitution, wrong origins and revoked passkeys
@@ -40,10 +40,6 @@ import (
 	"sync"
 	"time"
 
-	walletkit "github.com/lengzhao/WalletKit"
-	"github.com/lengzhao/WalletKit/chains/gochainkit"
-	"github.com/lengzhao/WalletKit/passkey"
-
 	assetcap "github.com/lengzhao/GoChainKit/cap/asset"
 	keycap "github.com/lengzhao/GoChainKit/cap/keystore"
 	"github.com/lengzhao/GoChainKit/core"
@@ -51,6 +47,12 @@ import (
 	gcked "github.com/lengzhao/GoChainKit/keystore/ed25519"
 	kssigner "github.com/lengzhao/GoChainKit/keystore/signer"
 	"github.com/lengzhao/GoChainKit/model/account"
+	walletkit "github.com/lengzhao/WalletKit"
+	"github.com/lengzhao/WalletKit/chains/gochainkit"
+	gckgw "github.com/lengzhao/WalletKit/chains/gochainkit/gateway"
+	gckks "github.com/lengzhao/WalletKit/chains/gochainkit/keystore"
+	gckpass "github.com/lengzhao/WalletKit/chains/gochainkit/passkey"
+	"github.com/lengzhao/WalletKit/passkey"
 )
 
 //go:embed index.html
@@ -63,14 +65,14 @@ const unit = "GCK"
 type server struct {
 	publishMu    sync.Mutex
 	publications map[string]string
-	gateway      *gochainkit.Gateway
+	gateway      *gckgw.Gateway
 
 	svc     *passkey.Service
 	store   *passkey.MemStore
 	origin  string
 	p       *gochainkit.Platform
 	engines []*account.Engine
-	signer  gochainkit.KeystoreSigner
+	signer  gckks.Signer
 	account gochainkit.Account
 	userID  []byte
 	icon    []byte
@@ -179,7 +181,7 @@ func newConfiguredServer(ctx context.Context, rpID, origin string, cfg *onlineCo
 	var p *gochainkit.Platform
 	var engines []*account.Engine
 	var gs *kssigner.Signer
-	var gw *gochainkit.Gateway
+	var gw *gckgw.Gateway
 	if cfg != nil {
 		gw, p, gs, err = cfg.connect(ctx)
 		if err != nil {
@@ -203,12 +205,12 @@ func newConfiguredServer(ctx context.Context, rpID, origin string, cfg *onlineCo
 			return nil, err
 		}
 	}
-	acct, err := p.KeystoreAccount(context.Background(), gs)
+	acct, err := gckks.Account(context.Background(), p, gs)
 	if err != nil {
 		return nil, err
 	}
 	s := &server{
-		publications: map[string]string{}, gateway: gw, svc: svc, store: store, origin: origin, p: p, engines: engines, signer: gochainkit.KeystoreSigner{S: gs},
+		publications: map[string]string{}, gateway: gw, svc: svc, store: store, origin: origin, p: p, engines: engines, signer: gckks.Signer{S: gs},
 		account: acct, userID: []byte("demo-user"), icon: iconPNG(),
 		spcCreds: map[string]bool{}, spcUsed: map[string]bool{}, pending: map[string]ceremony{},
 	}
@@ -362,8 +364,8 @@ func (s *server) registerFinish(w http.ResponseWriter, r *http.Request) {
 	reply(w, map[string]any{"registered": id})
 }
 
-func (s *server) display(payeeTail int) gochainkit.Display {
-	return gochainkit.Display{Unit: unit, Icon: s.origin + "/spc-icon.png", PayeeTail: payeeTail}
+func (s *server) display(payeeTail int) gckpass.Display {
+	return gckpass.Display{Unit: unit, Icon: s.origin + "/spc-icon.png", PayeeTail: payeeTail}
 }
 
 // txRequest is the transfer the page asks for. Shard and DstShard are
@@ -380,26 +382,12 @@ type txRequest struct {
 	Shard    uint64  `json:"shard"`
 	Dst      *uint64 `json:"dst"`
 	// PayeeTail repeats the recipient's last characters in the SPC
-	// instrument line (0 = off); see gochainkit.Display.PayeeTail.
+	// instrument line (0 = off); see gckpass.Display.PayeeTail.
 	PayeeTail int `json:"payeeTail"`
 }
 
-func makeTx(p *gochainkit.Platform, req txRequest) (gochainkit.Tx, error) {
-	to, err := gochainkit.ParseAddress(req.To)
-	if err != nil {
-		return gochainkit.Tx{}, err
-	}
-	t := gochainkit.Tx{Kind: gochainkit.KindTransfer, Shard: account.ShardID(req.Shard), To: to, Amount: req.Amount}
-	if req.Dst != nil && *req.Dst != req.Shard {
-		t.Kind, t.DstShard = gochainkit.KindXTransfer, account.ShardID(*req.Dst)
-	}
-	if t.Fee, err = p.Quote(t); err != nil {
-		return gochainkit.Tx{}, err
-	}
-	return t, nil
-}
 func (s *server) buildTx(req txRequest) (gochainkit.Tx, error) {
-	t, err := makeTx(s.p, req)
+	t, err := s.p.BuildTransfer(req.Shard, req.Dst, req.To, req.Amount)
 	if err != nil {
 		return t, err
 	}
@@ -614,12 +602,11 @@ func (s *server) authorizeFinish(w http.ResponseWriter, r *http.Request) {
 		p = s.p
 	}
 	var signed gochainkit.Signed
-	if c.purpose == "write" {
-		signed, err = (gochainkit.Adapter{P: p}).SignReviewed(r.Context(), s.account, c.tx, c.contract, s.signer, auth)
-	} else if c.purpose == "publish" {
+	var key string
+	if c.purpose == "publish" {
 		s.publishMu.Lock()
 		defer s.publishMu.Unlock()
-		key := fmt.Sprintf("%d/%x", *c.tx.Shard, sha256.Sum256(c.tx.Args))
+		key = fmt.Sprintf("%d/%x", *c.tx.Shard, sha256.Sum256(c.tx.Args))
 		if prior := s.publications[key]; prior != "" {
 			fail(w, fmt.Errorf("请先查询已有发布交易 %s", prior))
 			return
@@ -628,8 +615,10 @@ func (s *server) authorizeFinish(w http.ResponseWriter, r *http.Request) {
 			fail(w, err)
 			return
 		}
-		signed, err = (gochainkit.Adapter{P: p}).SignPublication(r.Context(), s.account, c.tx, s.signer, auth)
-		if err == nil {
+	}
+	if c.purpose == "publish" || c.purpose == "write" {
+		signed, err = gckpass.SignReviewed(r.Context(), gochainkit.Adapter{P: p}, s.account, c.tx, c.contract, s.signer, auth)
+		if c.purpose == "publish" && err == nil {
 			s.publications[key] = signed.ID
 		}
 	} else {
@@ -732,13 +721,14 @@ func (s *server) intentFor(c ceremony, tamper string) (passkey.Intent, error) {
 	if p == nil {
 		p = s.p
 	}
-	if c.purpose == "write" {
-		return gochainkit.Adapter{P: p}.ContractIntent(s.account, tx, c.contract)
+	ad := gochainkit.Adapter{P: p}
+	if c.purpose == "publish" || c.purpose == "write" {
+		if (c.purpose == "publish" && tx.Kind != gochainkit.KindPublish) || (c.purpose == "write" && tx.Kind != gochainkit.KindCall) {
+			return passkey.Intent{}, walletkit.ErrUnauthorized
+		}
+		return gckpass.ContractIntent(ad, s.account, tx, c.contract)
 	}
-	if c.purpose == "publish" {
-		return gochainkit.Adapter{P: p}.PublishIntent(s.account, tx)
-	}
-	return gochainkit.Adapter{P: p}.PaymentIntent(s.account, tx, s.display(c.payeeTail))
+	return gckpass.PaymentIntent(ad, s.account, tx, s.display(c.payeeTail))
 }
 
 func reply(w http.ResponseWriter, v any) {

@@ -7,24 +7,25 @@ import (
 	"encoding/base64"
 	"encoding/hex"
 	"errors"
-	"github.com/lengzhao/GoChainKit/cap/asset"
-	"github.com/lengzhao/GoChainKit/common/wirecodec"
-	"github.com/lengzhao/GoChainKit/model/system"
 	"strings"
 	"testing"
 
-	walletkit "github.com/lengzhao/WalletKit"
-	"github.com/lengzhao/WalletKit/chains/gochainkit"
-
+	"github.com/lengzhao/GoChainKit/cap/asset"
 	assetcap "github.com/lengzhao/GoChainKit/cap/asset"
 	keycap "github.com/lengzhao/GoChainKit/cap/keystore"
 	shardcap "github.com/lengzhao/GoChainKit/cap/shard"
 	signcap "github.com/lengzhao/GoChainKit/cap/signer"
+	"github.com/lengzhao/GoChainKit/common/wirecodec"
 	"github.com/lengzhao/GoChainKit/core"
 	"github.com/lengzhao/GoChainKit/keystore"
 	gcked "github.com/lengzhao/GoChainKit/keystore/ed25519"
 	kssigner "github.com/lengzhao/GoChainKit/keystore/signer"
 	"github.com/lengzhao/GoChainKit/model/account"
+	"github.com/lengzhao/GoChainKit/model/system"
+	walletkit "github.com/lengzhao/WalletKit"
+	"github.com/lengzhao/WalletKit/chains/gochainkit"
+	gckks "github.com/lengzhao/WalletKit/chains/gochainkit/keystore"
+	"github.com/lengzhao/WalletKit/wallettest"
 )
 
 // net is a two-shard platform with one account engine per shard: the engine
@@ -86,15 +87,15 @@ func keystoreSigner(t *testing.T) *kssigner.Signer {
 	return s
 }
 
-func setup(t *testing.T) (*net, gochainkit.Account, gochainkit.KeystoreSigner) {
+func setup(t *testing.T) (*net, gochainkit.Account, gckks.Signer) {
 	t.Helper()
 	n := newNet(t)
 	s := keystoreSigner(t)
-	a, err := n.p.KeystoreAccount(context.Background(), s)
+	a, err := gckks.Account(context.Background(), n.p, s)
 	if err != nil {
 		t.Fatal(err)
 	}
-	return n, a, gochainkit.KeystoreSigner{S: s}
+	return n, a, gckks.Signer{S: s}
 }
 
 func bob() assetcap.Address { return assetcap.Address(sha256.Sum256([]byte("bob"))) }
@@ -266,7 +267,7 @@ func TestRejectedBeforeSigning(t *testing.T) {
 	}
 }
 
-// The adapter's keystore signer signs only account v3 envelopes.
+// The adapter's keystore signer signs only account v1 envelopes.
 func TestKeystoreSignerScope(t *testing.T) {
 	_, _, signer := setup(t)
 	ctx := context.Background()
@@ -338,5 +339,44 @@ func TestCheckCrossShardReceipt(t *testing.T) {
 		if err := gochainkit.CheckReceipt(signed, r); err == nil {
 			t.Fatalf("%s: accepted", name)
 		}
+	}
+}
+
+func TestAdapterContract(t *testing.T) {
+	n, a, k := setup(t)
+	foreign := a
+	foreign.ChainID = "foreign"
+	wallettest.CheckAdapter(t, gochainkit.Adapter{P: n.p}, k, a, foreign, transfer(1, 1, 2), []byte(nil))
+}
+
+type callbackSigner func(context.Context, []byte) ([]byte, error)
+
+func (f callbackSigner) Sign(ctx context.Context, b []byte) ([]byte, error) { return f(ctx, b) }
+
+func TestSignUsesIsolatedSnapshot(t *testing.T) {
+	n, a, k := setup(t)
+	tx := transfer(1, 1, 2)
+	signed, err := gochainkit.Sign(t.Context(), n.p, a, tx, callbackSigner(func(ctx context.Context, b []byte) ([]byte, error) {
+		*tx.Shard = 2
+		a.Key[0] ^= 1
+		n.p.Shards[0].Chain = "invalid"
+		return k.Sign(ctx, b)
+	}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if signed.Shard != 1 {
+		t.Fatal("shard changed")
+	}
+	if _, err = n.admit(1, rawData(t, signed)); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestPublicSealVerifiesProof(t *testing.T) {
+	n, a, _ := setup(t)
+	ad := gochainkit.Adapter{P: n.p}
+	if got, err := ad.Seal(a, transfer(1, 1, 2), make([]byte, ed25519.SignatureSize)); !errors.Is(err, walletkit.ErrInvalidProof) || got.Data != "" {
+		t.Fatalf("Seal returned %+v, %v", got, err)
 	}
 }

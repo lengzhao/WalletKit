@@ -1,10 +1,11 @@
-package gochainkit
+package passkey
 
 import (
 	"encoding/hex"
 	"fmt"
 	"strconv"
 
+	gck "github.com/lengzhao/WalletKit/chains/gochainkit"
 	"github.com/lengzhao/WalletKit/passkey"
 )
 
@@ -28,10 +29,6 @@ type Display struct {
 	PayeeTail int
 }
 
-type paymentReview interface {
-	paymentIntent(Account, Tx, Display, []byte) passkey.Intent
-}
-
 // PaymentIntent returns the passkey intent that approves t with SPC: the
 // signing envelope (executing chain, shards, fee, nonce, amount, recipient),
 // and the display the browser shows natively:
@@ -44,9 +41,8 @@ type paymentReview interface {
 // The executing chain ID and signing domain are bound by the signature only.
 // Contract deployment and calls cannot be shown unambiguously (code, input
 // and gas are not payment fields) and are refused.
-func (ad Adapter) PaymentIntent(a Account, t Tx, d Display) (passkey.Intent, error) {
-	reviewer, ok := t.operation().(paymentReview)
-	if !ok {
+func PaymentIntent(ad gck.Adapter, a gck.Account, t gck.Tx, d Display) (passkey.Intent, error) {
+	if !t.IsTransfer() {
 		return passkey.Intent{}, fmt.Errorf("gochainkit: kind %d cannot be shown in a payment confirmation; only transfers can", t.Kind)
 	}
 	if d.PayeeTail < 0 || d.PayeeTail > 2*len(t.To) {
@@ -56,10 +52,7 @@ func (ad Adapter) PaymentIntent(a Account, t Tx, d Display) (passkey.Intent, err
 	if err != nil {
 		return passkey.Intent{}, err
 	}
-	return reviewer.paymentIntent(a, t, d, payload), nil
-}
 
-func (transferOp) paymentIntent(a Account, t Tx, d Display, payload []byte) passkey.Intent {
 	src := *t.Shard
 	dst := src
 	if t.DstShard != nil {
@@ -83,5 +76,5 @@ func (transferOp) paymentIntent(a Account, t Tx, d Display, payload []byte) pass
 			InstrumentName: instrument,
 			InstrumentIcon: d.Icon,
 		},
-	}
+	}, nil
 }

@@ -23,10 +23,10 @@ src=pathlib.Path(sys.argv[1])
 tmp=pathlib.Path(sys.argv[2])
 dest=tmp/'wallet_test.go'
 marker='defer gw.Close()'
-code=src.read_text().replace('import (','import (\n wallet "github.com/lengzhao/WalletKit/chains/gochainkit"')
+code=src.read_text().replace('import (','import (\n walletgw "github.com/lengzhao/WalletKit/chains/gochainkit/gateway"')
 assert code.count(marker)==1
 dest.write_text(code.replace(marker, marker+"""
- client:=wallet.Gateway{Base:gw.URL,HTTP:gw.Client()}
+ client:=walletgw.Gateway{Base:gw.URL,HTTP:gw.Client()}
  snapshot,e:=client.Contract(t.Context(),2,p.Address(),"")
  if e!=nil{t.Fatal(e)}
  value,receipt,e:=client.Query(t.Context(),snapshot,1000000,"Read")
@@ -43,15 +43,16 @@ original=worker.read_text()
 assert original.count('node.run(nil, node.sign(tx))')==1
 target.write_text(original.replace('import (',"""import (
  wallet "github.com/lengzhao/WalletKit/chains/gochainkit"
+ walletks "github.com/lengzhao/WalletKit/chains/gochainkit/keystore"
  suite "github.com/lengzhao/GoChainKit/keystore/ed25519"
  "encoding/base64"
  """).replace('node.run(nil, node.sign(tx))',"""
  { payer:=suite.Key(node.key)
  platform:=&wallet.Platform{Platform:fmt.Sprintf("%x",xPlatform),Shards:[]wallet.Shard{{ID:2,Network:"fixture",Chain:fmt.Sprintf("%x",[]byte(node.engine.Chain()))}}}
- owner,err:=platform.KeystoreAccount(ctx,payer);if err!=nil{t.Fatal(err)}
+ owner,err:=walletks.Account(ctx,platform,payer);if err!=nil{t.Fatal(err)}
  node.nonce++
  intent,err:=platform.BuildPublish(2,node.nonce,p.Source,*cfg);if err!=nil{t.Fatal(err)}
- signed,err:=(wallet.Adapter{P:platform}).SignContract(ctx,owner,&intent,nil,wallet.KeystoreSigner{S:payer},func(context.Context,string)error{return nil});if err!=nil{t.Fatal(err)}
+ signed,err:=walletks.SignContract(ctx,wallet.Adapter{P:platform},owner,&intent,nil,walletks.Signer{S:payer},func(context.Context,string)error{return nil});if err!=nil{t.Fatal(err)}
  data,err:=base64.StdEncoding.DecodeString(signed.Data);if err!=nil{t.Fatal(err)}
  admitted,err:=node.engine.DecodeTransaction(data);if err!=nil{t.Fatal(err)}
  node.run(nil,admitted)

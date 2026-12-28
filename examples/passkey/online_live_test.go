@@ -16,6 +16,7 @@ import (
 
 	"github.com/go-webauthn/webauthn/protocol"
 	"github.com/lengzhao/WalletKit/chains/gochainkit"
+	gckgw "github.com/lengzhao/WalletKit/chains/gochainkit/gateway"
 	"github.com/lengzhao/WalletKit/internal/virtualauthn"
 	"github.com/lengzhao/WalletKit/passkey"
 )
@@ -73,7 +74,7 @@ func TestOnlineLiveWallet(t *testing.T) {
 		t.Fatalf("bad online platform %+v", state)
 	}
 	evidence("platform", state)
-	gw := &gochainkit.Gateway{Base: cfg.Gateway}
+	gw := &gckgw.Gateway{Base: cfg.Gateway}
 	nodeData, err := os.ReadFile(os.Getenv("WALLETKIT_LOCALHOST_NETWORK"))
 	if err != nil {
 		t.Fatal(err)
@@ -87,9 +88,9 @@ func TestOnlineLiveWallet(t *testing.T) {
 	if err := json.Unmarshal(nodeData, &network); err != nil {
 		t.Fatal(err)
 	}
-	query := func(s uint64) gochainkit.AccountState {
+	query := func(s uint64) gckgw.AccountState {
 		t.Helper()
-		var st gochainkit.AccountState
+		var st gckgw.AccountState
 		call("GET", fmt.Sprintf("/api/account?shard=%d", s), nil, &st)
 		nodeURL := network.Shards[s-1].Nodes[0].API + "/v1/accounts/" + state.Account
 		req, _ := http.NewRequestWithContext(ctx, "GET", nodeURL, nil)
@@ -97,7 +98,7 @@ func TestOnlineLiveWallet(t *testing.T) {
 		if e != nil {
 			t.Fatal(e)
 		}
-		var expected gochainkit.AccountState
+		var expected gckgw.AccountState
 		if response.StatusCode != 200 {
 			response.Body.Close()
 			t.Fatalf("direct node status %d", response.StatusCode)
@@ -124,7 +125,7 @@ func TestOnlineLiveWallet(t *testing.T) {
 	call("POST", "/api/register/begin", []byte(`{"spc":true}`), &reg)
 	call("POST", "/api/register/finish?spc=1&ceremony="+url.QueryEscape(reg.Ceremony), phone.Create(&reg.Options), nil)
 	for s := uint64(1); s <= 2; s++ {
-		before := [3]gochainkit.AccountState{{}, query(1), query(2)}
+		before := [3]gckgw.AccountState{{}, query(1), query(2)}
 		req := []byte(fmt.Sprintf(`{"purpose":"tx","mode":"spc","to":"%s","amount":10,"shard":%d,"dst":%d}`, bob, s, s))
 		var b struct {
 			Ceremony string
@@ -177,7 +178,7 @@ func TestOnlineLiveWallet(t *testing.T) {
 			t.Fatal("confirmed without receipt")
 		}
 		evidence(fmt.Sprintf("wallet status/receipt shard %d", s), status)
-		after := [3]gochainkit.AccountState{{}, query(1), query(2)}
+		after := [3]gckgw.AccountState{{}, query(1), query(2)}
 		if after[s].Nonce != before[s].Nonce+1 || after[3-s] != before[3-s] || after[s].Balance >= before[s].Balance {
 			t.Fatalf("shard isolation before=%+v after=%+v", before, after)
 		}

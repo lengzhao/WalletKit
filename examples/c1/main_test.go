@@ -1,22 +1,23 @@
 package main
 
 import (
-	capasset "github.com/lengzhao/GoChainKit/cap/asset"
-	query "github.com/lengzhao/GoChainKit/cap/query/account"
-	wallet "github.com/lengzhao/GoChainKit/wallet/account"
-
 	"context"
 	"crypto/ed25519"
 	"encoding/base64"
 	"encoding/hex"
-	"github.com/go-webauthn/webauthn/protocol"
-	"github.com/lengzhao/GoChainKit/client/gateway"
-	"github.com/lengzhao/GoChainKit/common/asset"
-	"github.com/lengzhao/WalletKit/internal/virtualauthn"
-	"github.com/lengzhao/WalletKit/passkey"
 	"os"
 	"testing"
 	"time"
+
+	"github.com/go-webauthn/webauthn/protocol"
+	capasset "github.com/lengzhao/GoChainKit/cap/asset"
+	query "github.com/lengzhao/GoChainKit/cap/query/account"
+	"github.com/lengzhao/GoChainKit/client/gateway"
+	"github.com/lengzhao/GoChainKit/common/asset"
+	wallet "github.com/lengzhao/GoChainKit/wallet/account"
+	native "github.com/lengzhao/WalletKit/chains/gochainkit/webauthn"
+	"github.com/lengzhao/WalletKit/internal/virtualauthn"
+	"github.com/lengzhao/WalletKit/passkey"
 )
 
 // browserPayment is the "payment" member a browser writes into SPC client
@@ -154,16 +155,16 @@ func TestNativePayment(t *testing.T) {
 		t.Fatal(e)
 	}
 	p := pending{meta: metadata{ID: a.ID}, payment: pay}
-	r := paymentRequest(pay, a.ID)
+	r := native.PaymentRequest(pay, a.ID)
 	if r.Total.Currency != "GCK" || r.Total.Value != "0.000000000000000123" || r.Instrument.DisplayName != "C1 · fee "+pay.Fee.Coins()+" GCK" {
 		t.Fatal("unexpected SPC display", r)
 	}
 	bad := spcAssert(t, a, r, nil, func(m map[string]any) { m["payeeName"] = "other" })
-	if _, e = p.finish(bad); e == nil {
+	if _, e = native.Finish(p.payment, p.meta.ID, bad); e == nil {
 		t.Fatal("accepted wrong payee")
 	}
 	proof := spcAssert(t, a, r, nil, nil)
-	signed, e := p.finish(proof)
+	signed, e := native.Finish(p.payment, p.meta.ID, proof)
 	if e != nil {
 		t.Fatal(e)
 	}
@@ -172,7 +173,7 @@ func TestNativePayment(t *testing.T) {
 		t.Fatal("invalid native transaction", e)
 	}
 	p.meta.ID = []byte("wrong")
-	if _, e = p.finish(proof); e == nil {
+	if _, e = native.Finish(p.payment, p.meta.ID, proof); e == nil {
 		t.Fatal("accepted wrong credential")
 	}
 }

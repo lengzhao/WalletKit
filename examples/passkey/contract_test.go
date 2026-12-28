@@ -5,11 +5,13 @@ import (
 	"crypto/sha256"
 	"encoding/json"
 	"fmt"
-	"github.com/lengzhao/GoChainKit/model/account"
-	g "github.com/lengzhao/WalletKit/chains/gochainkit"
 	"net/http"
 	"net/http/httptest"
 	"testing"
+
+	"github.com/lengzhao/GoChainKit/model/account"
+	g "github.com/lengzhao/WalletKit/chains/gochainkit"
+	gckgw "github.com/lengzhao/WalletKit/chains/gochainkit/gateway"
 )
 
 func TestContractDetail(t *testing.T) {
@@ -66,7 +68,7 @@ func TestContractDetail(t *testing.T) {
 				json.NewEncoder(w).Encode(v)
 			}))
 			defer gw.Close()
-			s := server{gateway: &g.Gateway{Base: gw.URL}, p: &g.Platform{Platform: "01", Shards: []g.Shard{{ID: 1, Chain: "aa"}}}}
+			s := server{gateway: &gckgw.Gateway{Base: gw.URL}, p: &g.Platform{Platform: "01", Shards: []g.Shard{{ID: 1, Chain: "aa"}}}}
 			chain := "aa"
 			if scenario == "chain" {
 				chain = "bb"
@@ -118,7 +120,7 @@ func TestContractLookupFailure(t *testing.T) {
 				fmt.Fprintf(w, `{"at":"aa","contract":{"address":%q}}`, addr)
 			}))
 			defer gw.Close()
-			s := server{gateway: &g.Gateway{Base: gw.URL}, p: &g.Platform{Platform: "01", Shards: []g.Shard{{ID: 2, Chain: "bb"}}}}
+			s := server{gateway: &gckgw.Gateway{Base: gw.URL}, p: &g.Platform{Platform: "01", Shards: []g.Shard{{ID: 2, Chain: "bb"}}}}
 			rec := httptest.NewRecorder()
 			s.contractDetail(rec, httptest.NewRequest("GET", "/api/contract?shard=2&chain=bb&platform="+s.p.ChainID()+"&address="+addr, nil))
 			if rec.Code != tc.want || !bytes.Contains(rec.Body.Bytes(), []byte(tc.message)) {

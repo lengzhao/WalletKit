@@ -2,10 +2,7 @@
 
 使用 GoChainKit v0.2.0 和 VM v0.3.0。在 WalletKit 根目录执行下列命令。开发网配置见 [GoChainKit 启动文档](https://github.com/lengzhao/GoChainKit/blob/v0.2.0/docs/source-shardnet.md)。
 
-    export GOWORK=off
-    for dir in . chains/gochainkit examples/passkey; do
-        (cd "$dir" && go test ./... && go vet ./...) || exit 1
-    done
+    scripts/check.sh
     (cd chains/gochainkit && go test -v -count=1 -run TestSourceCLI)
     (cd chains/gochainkit && GCK_WORKER=$(docker image inspect gck-r2-worker --format '{{.Id}}') sh integration.sh)
 
@@ -20,11 +17,11 @@ Tx 为钱包意图，Transaction() 返回链原生交易。签名域为 account/
 
 ### 专用签名确认
 
-用 Platform.KeystoreAccount 取得 Ed25519 账户。发布时 snapshot 传 nil，写入时传 Gateway.Contract 返回的可信 Active 快照指针。可在 Write 上设置 tx.Allowance，再调用 Platform.Quote 核对最低费用。交互终端示例
+下例将 chains/gochainkit/keystore 导入为 gckks，将 chains/gochainkit/examples/terminal 导入为 terminal。用 gckks.Account(ctx, platform, signer) 取得 Ed25519 账户。发布时 snapshot 传 nil，写入时传 Gateway.Contract 返回的可信 Active 快照指针。可在 Write 上设置 tx.Allowance，再调用 Platform.Quote 核对最低费用。交互终端示例
 
     ad := gochainkit.Adapter{P: platform}
-    signed, err := ad.SignContract(ctx, owner, &tx, snapshot,
-        gochainkit.KeystoreSigner{S: signer}, gochainkit.TerminalPrompt(os.Stdin, os.Stdout))
+    signed, err := gckks.SignContract(ctx, ad, owner, &tx, snapshot,
+        gckks.Signer{S: signer}, terminal.TerminalPrompt(os.Stdin, os.Stdout))
     if err != nil { return err }
 
 仅成功后提交 signed。终端输入本次随机码批准，其他输入取消。自定义 ContractPrompt 必须完整展示传入文本，每次取得明确批准才返回 nil。串行处理编辑和签名，内容变化后重新发起。通用 Sign、SPC 和仅有浏览器凭据的账户不支持合约签名。网关超时先按 signed.ID 查证。

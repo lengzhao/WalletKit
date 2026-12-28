@@ -10,15 +10,15 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/lengzhao/GoChainKit/model/account"
 	walletkit "github.com/lengzhao/WalletKit"
 	"github.com/lengzhao/WalletKit/chains/gochainkit"
+	gckpass "github.com/lengzhao/WalletKit/chains/gochainkit/passkey"
 	"github.com/lengzhao/WalletKit/internal/virtualauthn"
 	"github.com/lengzhao/WalletKit/passkey"
-
-	"github.com/lengzhao/GoChainKit/model/account"
 )
 
-var display = gochainkit.Display{Unit: "GCK", Icon: origin + "/spc-icon.png"}
+var display = gckpass.Display{Unit: "GCK", Icon: origin + "/spc-icon.png"}
 
 // spcAssert answers req as a browser that showed exactly req.
 func spcAssert(t *testing.T, dev *virtualauthn.Authenticator, req *passkey.PaymentRequest, user []byte, edit func(map[string]any)) []byte {
@@ -38,7 +38,7 @@ func spcAssert(t *testing.T, dev *virtualauthn.Authenticator, req *passkey.Payme
 	return dev.Assert("payment.get", ch, user, map[string]any{"payment": p})
 }
 
-// An account v3 cross-shard transfer approved in the browser's native SPC
+// An account v1 cross-shard transfer approved in the browser's native SPC
 // dialog: the dialog shows the full recipient address, the amount and unit,
 // and shards, fee and nonce; the approval lets the GoChainKit keystore sign
 // that exact envelope once, and the node accepts it.
@@ -63,7 +63,7 @@ func TestSPCApprovesAccountV3Transfer(t *testing.T) {
 	ad := gochainkit.Adapter{P: n.p}
 	tx := gochainkit.Tx{Kind: gochainkit.KindXTransfer, Shard: account.ShardID(2), DstShard: account.ShardID(1), Nonce: 1, To: bob(), Amount: 50, Fee: 3}
 
-	intent, err := ad.PaymentIntent(a, tx, display)
+	intent, err := gckpass.PaymentIntent(ad, a, tx, display)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -127,7 +127,7 @@ func TestSPCApprovesAccountV3Transfer(t *testing.T) {
 
 	// Contract calls cannot be shown as a payment.
 	call := gochainkit.Tx{Kind: gochainkit.KindCall, Shard: account.ShardID(2), Nonce: 2, To: bob(), GasLimit: 10, Fee: 10}
-	if _, err := ad.PaymentIntent(a, call, display); err == nil {
+	if _, err := gckpass.PaymentIntent(ad, a, call, display); err == nil {
 		t.Fatal("contract call accepted for SPC display")
 	}
 }
@@ -150,7 +150,7 @@ func TestSPCPayeeTailAndAmounts(t *testing.T) {
 	tx := gochainkit.Tx{Kind: gochainkit.KindXTransfer, Shard: account.ShardID(2), DstShard: account.ShardID(1), Nonce: 4, To: to, Amount: 1 << 53, Fee: 3}
 	tail := display
 	tail.PayeeTail = 8
-	intent, err := ad.PaymentIntent(a, tx, tail)
+	intent, err := gckpass.PaymentIntent(ad, a, tx, tail)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -159,12 +159,12 @@ func TestSPCPayeeTailAndAmounts(t *testing.T) {
 	}
 	for _, bad := range []int{-1, 65} {
 		tail.PayeeTail = bad
-		if _, err := ad.PaymentIntent(a, tx, tail); err == nil {
+		if _, err := gckpass.PaymentIntent(ad, a, tx, tail); err == nil {
 			t.Fatalf("payee tail %d accepted", bad)
 		}
 	}
 	tail.PayeeTail = 64
-	if full, err := ad.PaymentIntent(a, tx, tail); err != nil || !strings.HasPrefix(full.Payment.InstrumentName, "to …"+distinct+" · ") {
+	if full, err := gckpass.PaymentIntent(ad, a, tx, tail); err != nil || !strings.HasPrefix(full.Payment.InstrumentName, "to …"+distinct+" · ") {
 		t.Fatalf("payee tail 64: %v %+v", err, full.Payment)
 	}
 
@@ -172,7 +172,7 @@ func TestSPCPayeeTailAndAmounts(t *testing.T) {
 	for _, amt := range []uint64{1<<53 - 1, 1 << 53, 1<<53 + 1, 1<<64 - 1 - 3} { // the largest amount that leaves room for the fee
 		x := tx
 		x.Amount = amt
-		in, err := ad.PaymentIntent(a, x, display)
+		in, err := gckpass.PaymentIntent(ad, a, x, display)
 		if err != nil {
 			t.Fatal(err)
 		}

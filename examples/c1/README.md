@@ -1,6 +1,6 @@
 # C1 原生 Passkey 测试钱包
 
-使用同级 GoChainKit 的 SPC 分支。仅供隔离的单根片测试网使用。由 Atlas 启动独立环境后，从 http://localhost:18725 打开。服务监听 127.0.0.1:18725，网关固定为 http://127.0.0.1:31900。单独运行钱包服务时，在同一网络命名空间内执行
+使用 GoChainKit v0.2.0，凭据解析与原生交易准备见 [webauthn](../../chains/gochainkit/webauthn/payment.go)。仅供隔离的单根片测试网使用。由 Atlas 启动独立环境后，从 http://localhost:18725 打开。服务监听 127.0.0.1:18725，网关固定为 http://127.0.0.1:31900。单独运行钱包服务时，在同一网络命名空间内执行
 
 ```sh
 C1_SCRIPT=/native/scripts/c1-local.sh go run .

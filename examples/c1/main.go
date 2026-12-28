@@ -21,15 +21,13 @@ import (
 	"sync"
 	"time"
 
-	"github.com/fxamacker/cbor/v2"
 	"github.com/go-webauthn/webauthn/protocol"
 	"github.com/go-webauthn/webauthn/webauthn"
-	capasset "github.com/lengzhao/GoChainKit/cap/asset"
-	query "github.com/lengzhao/GoChainKit/cap/query/account"
 	accountclient "github.com/lengzhao/GoChainKit/client/account"
 	"github.com/lengzhao/GoChainKit/client/gateway"
 	"github.com/lengzhao/GoChainKit/common/asset"
 	wallet "github.com/lengzhao/GoChainKit/wallet/account"
+	native "github.com/lengzhao/WalletKit/chains/gochainkit/webauthn"
 	"github.com/lengzhao/WalletKit/passkey"
 )
 
@@ -44,19 +42,10 @@ type metadata struct {
 }
 
 func (m metadata) public() ([]byte, error) {
-	var k struct {
-		Type  int    `cbor:"1,keyasint"`
-		Alg   int    `cbor:"3,keyasint"`
-		Curve int    `cbor:"-1,keyasint"`
-		X     []byte `cbor:"-2,keyasint"`
-		Y     []byte `cbor:"-3,keyasint"`
+	if len(m.Handle) != 32 || len(m.ID) == 0 {
+		return nil, errors.New("invalid credential metadata")
 	}
-	if len(m.Handle) != 32 || len(m.ID) == 0 || cbor.Unmarshal(m.COSE, &k) != nil || k.Type != 2 || k.Alg != -7 || k.Curve != 1 || len(k.X) != 32 || len(k.Y) != 32 {
-		return nil, errors.New("ES256 payment credential required")
-	}
-	pub := append(append([]byte{4}, k.X...), k.Y...)
-	_, e := wallet.SPCAddress(pub)
-	return pub, e
+	return native.PublicKey(m.COSE)
 }
 
 type pending struct {
@@ -193,7 +182,7 @@ func (s *server) call(ctx context.Context, op string, q request) (any, error) {
 		if op == "cancel" {
 			return object{"cancelled": true}, nil
 		}
-		tx, e := p.finish(q.Credential)
+		tx, e := native.Finish(p.payment, p.meta.ID, q.Credential)
 		if e != nil {
 			return nil, e
 		}
@@ -220,41 +209,15 @@ func (s *server) call(ctx context.Context, op string, q request) (any, error) {
 	case "balance":
 		return s.gw.Account(ctx, 1, addr)
 	case "prepare":
-		to, e := asset.ParseAddress(q.To)
-		if e != nil || to == addr {
-			return nil, errors.New("invalid recipient")
-		}
-		amount, e := capasset.ParseCoins(q.Amount)
-		if e != nil || amount.IsZero() {
-			return nil, errors.New("invalid amount")
-		}
-		platform, e := s.gw.Platform(ctx)
+		prepared, e := native.PrepareC1(ctx, s.gw, pub, q.To, q.Amount)
 		if e != nil {
 			return nil, e
 		}
-		if platform.ShardCount != 1 || platform.ChainID(1) == "" {
-			return nil, errors.New("expected C1 root")
-		}
-		state, e := s.gw.Account(ctx, 1, addr)
-		if e != nil {
-			return nil, e
-		}
-		nonce := state.Nonce + 1
-		pay, e := wallet.PrepareSPC(platform, 1, nonce, pub, to, amount)
-		if e != nil {
-			return nil, e
-		}
-		if pay.Currency != "GCK" || pay.Value != amount.Coins() {
-			return nil, errors.New("incompatible SPC display")
-		}
-		total, e := amount.Add(pay.Fee)
-		if e != nil || state.Balance.Less(total) {
-			return nil, errors.New("insufficient balance including fee")
-		}
+		pay := prepared.Payment
 		id := "pay/" + rand.Text()
 		s.save(id, pending{expires: time.Now().Add(2 * time.Minute), meta: session.meta, payment: pay})
-		r := paymentRequest(pay, session.meta.ID)
-		return object{"id": id, "payment": r, "fee": pay.Fee.String(), "nonce": fmt.Sprint(nonce), "chain": fmt.Sprintf("%x", platform.ChainID(1))}, nil
+		r := native.PaymentRequest(pay, session.meta.ID)
+		return object{"id": id, "payment": r, "fee": pay.Fee.String(), "nonce": fmt.Sprint(prepared.Nonce), "chain": prepared.Chain}, nil
 	}
 	return nil, errors.New("unknown action")
 }
@@ -337,25 +300,4 @@ func main() {
 	srv := http.Server{Addr: "127.0.0.1:18725", Handler: newServer(), ReadTimeout: 10 * time.Second, WriteTimeout: 20 * time.Second}
 	log.Print(origin)
 	log.Fatal(srv.ListenAndServe())
-}
-
-func (p pending) finish(credential []byte) (query.Signed, error) {
-	var a struct {
-		ID, RawID, Type string
-		Response        struct{ AuthenticatorData, ClientDataJSON, Signature protocol.URLEncodedBase64 }
-	}
-	if json.Unmarshal(credential, &a) != nil || a.Type != "public-key" || a.ID != stringID(p.meta.ID) || a.RawID != a.ID {
-		return query.Signed{}, errors.New("wrong credential")
-	}
-	r := a.Response
-	return p.payment.Finish(r.AuthenticatorData, r.ClientDataJSON, r.Signature)
-}
-
-func paymentRequest(pay wallet.SPCPayment, id []byte) *passkey.PaymentRequest {
-	return &passkey.PaymentRequest{
-		CredentialIDs: []string{stringID(id)}, Challenge: stringID(pay.Challenge),
-		RPID: "localhost", PayeeName: pay.PayeeName, Timeout: 90000,
-		Instrument: passkey.PaymentInstrument{DisplayName: pay.InstrumentName, Icon: pay.InstrumentIcon, IconMustBeShown: true},
-		Total:      passkey.PaymentAmount{Currency: pay.Currency, Value: pay.Value},
-	}
 }

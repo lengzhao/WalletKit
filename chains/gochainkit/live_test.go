@@ -6,21 +6,22 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"github.com/lengzhao/GoChainKit/common/wirecodec"
 	"os"
 	"testing"
 	"time"
 
-	walletkit "github.com/lengzhao/WalletKit"
-	"github.com/lengzhao/WalletKit/chains/gochainkit"
-	"github.com/lengzhao/WalletKit/internal/virtualauthn"
-	"github.com/lengzhao/WalletKit/passkey"
-
 	keycap "github.com/lengzhao/GoChainKit/cap/keystore"
+	"github.com/lengzhao/GoChainKit/common/wirecodec"
 	"github.com/lengzhao/GoChainKit/keystore"
 	"github.com/lengzhao/GoChainKit/keystore/secret"
 	kssigner "github.com/lengzhao/GoChainKit/keystore/signer"
 	"github.com/lengzhao/GoChainKit/model/account"
+	walletkit "github.com/lengzhao/WalletKit"
+	"github.com/lengzhao/WalletKit/chains/gochainkit"
+	gckgw "github.com/lengzhao/WalletKit/chains/gochainkit/gateway"
+	gckks "github.com/lengzhao/WalletKit/chains/gochainkit/keystore"
+	"github.com/lengzhao/WalletKit/internal/virtualauthn"
+	"github.com/lengzhao/WalletKit/passkey"
 )
 
 // TestLiveNetwork drives a running GoChainKit sharded network (see
@@ -44,7 +45,7 @@ func TestLiveNetwork(t *testing.T) {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
 	defer cancel()
-	gw := &gochainkit.Gateway{Base: base}
+	gw := &gckgw.Gateway{Base: base}
 	p, err := gw.Platform(ctx)
 	if err != nil {
 		t.Fatal(err)
@@ -64,16 +65,16 @@ func TestLiveNetwork(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	a, err := p.KeystoreAccount(ctx, ks)
+	a, err := gckks.Account(ctx, p, ks)
 	if err != nil {
 		t.Fatal(err)
 	}
-	signer := gochainkit.KeystoreSigner{S: ks}
+	signer := gckks.Signer{S: ks}
 	addr, _ := gochainkit.ParseAddress(a.Address)
 	to := bob()
 	record(t, "platform", map[string]any{"platform": p.Platform, "shards": p.Shards, "account": a.Address})
 
-	state := func(s uint64, who [32]byte) gochainkit.AccountState {
+	state := func(s uint64, who [32]byte) gckgw.AccountState {
 		t.Helper()
 		st, err := gw.Account(ctx, s, who)
 		if err != nil {
@@ -88,7 +89,7 @@ func TestLiveNetwork(t *testing.T) {
 	send := func(name string, tx gochainkit.Tx, sign walletkit.Signer[[]byte]) gochainkit.Signed {
 		t.Helper()
 		s := *tx.Shard
-		before := make(map[uint64]gochainkit.AccountState)
+		before := make(map[uint64]gckgw.AccountState)
 		for _, sh := range p.Shards {
 			i := sh.ID
 			before[i] = state(uint64(i), addr)
@@ -105,7 +106,7 @@ func TestLiveNetwork(t *testing.T) {
 		for field, v := range map[string]any{"Shard": other, "Fee": tx.Fee + 1, "Nonce": tx.Nonce + 1, "Amount": tx.Amount + 1} {
 			forged := tamper(t, signed, field, v)
 			_, err := gw.Submit(ctx, forged)
-			var api *gochainkit.APIError
+			var api *gckgw.APIError
 			if !errors.As(err, &api) || api.Status/100 != 4 {
 				t.Fatalf("%s: tampered %s: node answered %v, want 4xx", name, field, err)
 			}
@@ -119,7 +120,7 @@ func TestLiveNetwork(t *testing.T) {
 		if err != nil {
 			t.Fatalf("%s: receipt: %v", name, err)
 		}
-		after := make(map[uint64]gochainkit.AccountState)
+		after := make(map[uint64]gckgw.AccountState)
 		for _, sh := range p.Shards {
 			i := sh.ID
 			after[i] = state(uint64(i), addr)

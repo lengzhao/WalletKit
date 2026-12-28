@@ -12,6 +12,7 @@ import (
 	"github.com/lengzhao/GoChainKit/common/wirecodec"
 	"github.com/lengzhao/GoChainKit/model/account"
 	g "github.com/lengzhao/WalletKit/chains/gochainkit"
+	gckgw "github.com/lengzhao/WalletKit/chains/gochainkit/gateway"
 )
 
 func TestGatewayEvidence(t *testing.T) {
@@ -44,7 +45,7 @@ func TestGatewayEvidence(t *testing.T) {
 				}
 			}))
 			defer server.Close()
-			gw := g.Gateway{Base: server.URL, HTTP: server.Client()}
+			gw := gckgw.Gateway{Base: server.URL, HTTP: server.Client()}
 			switch scenario {
 			case "wrong transaction":
 				if _, err := gw.Transaction(t.Context(), "abc", 1); err == nil {
@@ -52,7 +53,7 @@ func TestGatewayEvidence(t *testing.T) {
 				}
 			case "api error":
 				_, err := gw.Receipt(t.Context(), "abc", 1)
-				var api *g.APIError
+				var api *gckgw.APIError
 				if !errors.As(err, &api) || api.Status != 404 || api.Code != "not_found" {
 					t.Fatal(err)
 				}
@@ -122,7 +123,7 @@ func TestWaitBindsReceiptLocation(t *testing.T) {
 				json.NewEncoder(w).Encode(v)
 			}))
 			defer server.Close()
-			gw := g.Gateway{Base: server.URL, HTTP: server.Client()}
+			gw := gckgw.Gateway{Base: server.URL, HTTP: server.Client()}
 			r, err := gw.Wait(t.Context(), signed)
 			if scenario == "valid" {
 				if err != nil || !r.Transfer || r.Index != 1 || r.Contract == nil || r.Contract.GasUsed != 7 {

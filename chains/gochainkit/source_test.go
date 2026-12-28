@@ -1,28 +1,30 @@
 package gochainkit_test
 
 import (
+	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/json"
 	"errors"
+	"fmt"
+	"math"
+	"strings"
+	"testing"
+
 	"github.com/lengzhao/GoChainKit/cap/asset"
+	q "github.com/lengzhao/GoChainKit/cap/query/account"
+	abi "github.com/lengzhao/GoChainKit/common/contractabi"
 	"github.com/lengzhao/GoChainKit/contract"
 	"github.com/lengzhao/GoChainKit/core"
 	suite "github.com/lengzhao/GoChainKit/keystore/ed25519"
-	"github.com/lengzhao/GoChainKit/storage/journal"
-	"github.com/lengzhao/WalletKit"
-	"strings"
-
-	"bytes"
-	"crypto/sha256"
-	"encoding/json"
-	"fmt"
-	"math"
-	"testing"
-
-	q "github.com/lengzhao/GoChainKit/cap/query/account"
-	abi "github.com/lengzhao/GoChainKit/common/contractabi"
 	"github.com/lengzhao/GoChainKit/model/account"
+	"github.com/lengzhao/GoChainKit/storage/journal"
 	cli "github.com/lengzhao/GoChainKit/wallet/account"
+	walletkit "github.com/lengzhao/WalletKit"
 	w "github.com/lengzhao/WalletKit/chains/gochainkit"
+	terminal "github.com/lengzhao/WalletKit/chains/gochainkit/examples/terminal"
+	gckks "github.com/lengzhao/WalletKit/chains/gochainkit/keystore"
+	gckpass "github.com/lengzhao/WalletKit/chains/gochainkit/passkey"
 )
 
 func TestSourceCLI(t *testing.T) {
@@ -46,10 +48,10 @@ func TestSourceCLI(t *testing.T) {
 		if _, err := w.Sign(ctx, n.p, a, tx, s); !errors.Is(err, walletkit.ErrUnauthorized) {
 			t.Fatal("generic sign", err)
 		}
-		if _, err := ad.PaymentIntent(a, tx, w.Display{}); err == nil {
+		if _, err := gckpass.PaymentIntent(ad, a, tx, gckpass.Display{}); err == nil {
 			t.Fatal("SPC")
 		}
-		if _, err := ad.SignContract(ctx, a, &tx, snapshot, s, w.TerminalPrompt(strings.NewReader("cancel"), &bytes.Buffer{})); !errors.Is(err, walletkit.ErrRejected) {
+		if _, err := gckks.SignContract(ctx, ad, a, &tx, snapshot, s, terminal.TerminalPrompt(strings.NewReader("cancel"), &bytes.Buffer{})); !errors.Is(err, walletkit.ErrRejected) {
 			t.Fatal("cancel", err)
 		}
 		for i, edit := range []func(*w.Tx){
@@ -65,11 +67,11 @@ func TestSourceCLI(t *testing.T) {
 		} {
 			x := tx
 			x.Args = bytes.Clone(tx.Args)
-			if got, err := ad.SignContract(ctx, a, &x, snapshot, s, func(context.Context, string) error { edit(&x); return nil }); !errors.Is(err, walletkit.ErrUnauthorized) || got.Data != "" {
+			if got, err := gckks.SignContract(ctx, ad, a, &x, snapshot, s, func(context.Context, string) error { edit(&x); return nil }); !errors.Is(err, walletkit.ErrUnauthorized) || got.Data != "" {
 				t.Fatal(i, err)
 			}
 		}
-		got, e := ad.SignContract(ctx, a, &tx, snapshot, s, func(_ context.Context, review string) error {
+		got, e := gckks.SignContract(ctx, ad, a, &tx, snapshot, s, func(_ context.Context, review string) error {
 			for _, field := range []string{"Domain", "account/tx", a.Address, "MaxFee", "GasLimit", "Allowance", "Source SHA256", tx.Method} {
 				if !strings.Contains(review, field) {
 					t.Fatal(review)
@@ -170,10 +172,10 @@ func TestSourceCLI(t *testing.T) {
 	}
 	tx.Allowance = limit
 	ad := w.Adapter{P: n.p}
-	if _, err := ad.SignContract(ctx, a, &tx, &snap, w.KeystoreSigner{S: keystoreSigner(t)}, func(context.Context, string) error { t.Fatal("wrong key prompted"); return nil }); !errors.Is(err, walletkit.ErrUnauthorized) {
+	if _, err := gckks.SignContract(ctx, ad, a, &tx, &snap, gckks.Signer{S: keystoreSigner(t)}, func(context.Context, string) error { t.Fatal("wrong key prompted"); return nil }); !errors.Is(err, walletkit.ErrUnauthorized) {
 		t.Fatal(err)
 	}
-	signed, err := ad.SignContract(ctx, a, &tx, &snap, s, func(_ context.Context, review string) error {
+	signed, err := gckks.SignContract(ctx, ad, a, &tx, &snap, s, func(_ context.Context, review string) error {
 		if !strings.Contains(review, "Allowance 18446744073709551616") {
 			t.Fatal(review)
 		}

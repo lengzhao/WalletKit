@@ -4,13 +4,11 @@
 
 ## 运行离线示例
 
-使用 Go 1.26 或更高版本，在仓库根目录执行
+使用 Go 1.26.1+，完整测试另需 Node 22+，在仓库根目录执行
 
 ```sh
 go run ./examples/transfer
-go test -race ./...
-go vet ./...
-(cd chains/gochainkit && go test ./...)   # GoChainKit 账户 v3（独立模块）
+scripts/check.sh                          # 自动发现 Go 模块，校验依赖、vet 和竞态测试
 (cd examples/passkey && go run .)         # 浏览器打开 http://localhost:8080：Passkey / SPC 演练（独立模块）
 ```
 
@@ -34,7 +32,17 @@ proof, err := walletkit.Sign(ctx, adapter, account, tx, signer)
 
 ## 当前边界
 
-开发中，目标是 v1.0.0。尚无真实链适配、持久化密钥库和外部钱包接入，请勿用于真实资产。工作分解与兼容范围见 [docs/](docs/README.md)。
+当前处于 v1.0 前开发阶段，仅供测试，请勿用于真实资产。
+
+| 能力 | 代码状态 | 验证范围 |
+|---|---|---|
+| 核心签名、内存 Ed25519 | 主线 | 离线示例与 [适配器契约测试](wallettest/adapter.go) |
+| [GoChainKit](docs/gochainkit.md) 交易与加密密钥库 | 主线 | 离线验签、本地双片节点提交与回执。跨片仅核对源片 |
+| [Passkey 授权与 SPC](docs/spc.md) | 主线 | 模拟认证器和浏览器演练。真机显示限制见兼容表 |
+| [C1 原生 WebAuthn 支付](examples/c1/) | 主线 | 虚拟认证器签名与本地验签，真实结算需另启测试网 |
+| EVM、Solana、Bitcoin | 独立开发分支 | 不在主线测试范围 |
+
+[模块边界与 API 迁移](docs/architecture.md) · [开发路线](docs/roadmap.md)
 
 ## 许可证
 
