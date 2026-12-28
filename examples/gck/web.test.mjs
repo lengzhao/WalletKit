@@ -40,7 +40,14 @@ globalThis.PaymentRequest=class {
 }
 let meta
 globalThis.localStorage={getItem:()=>meta,setItem:(_,v)=>{meta=v}}
-const {units,coins}=await import('./app.mjs')
+const {units,coins,deploymentBytes}=await import('./app.mjs')
+const {inflateRawSync}=await import('node:zlib')
+const pkg='contract-artifact-v1\0'+'a'.repeat(3*1024*1024)
+const zipped=await deploymentBytes(new File([pkg],'counter.pkg'))
+assert.ok(zipped.length<2097152)
+assert.equal(inflateRawSync(zipped).toString(),pkg)
+assert.deepEqual(await deploymentBytes(new File([zipped],'counter.code')),zipped)
+await assert.rejects(deploymentBytes(new File([new Uint8Array(2097153)],'oversize.code')),/2 MiB/)
 for(const [input,raw,display] of [
   ['0.1','100000000000000000','0.1'],
   ['1.2500','1250000000000000000','1.25'],

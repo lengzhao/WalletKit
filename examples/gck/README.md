@@ -51,3 +51,9 @@ GCK_DEV_SPC=1/PUBLISH,1/DEPLOY,1/CALL scripts/gck-spc.sh run
 ## 本地测试网
 
 使用同一版本的 GoChainKit 节点和 GCK Explorer。SPC 支付工具统一显示 GCK。启用新签名规则需要初始化新网络，浏览器使用新的钱包和合约存储空间。
+
+## 试用计数器
+
+进入 http://localhost:18725/#explorer/contracts ，展开「如何部署和调用合约？」。创建或解锁钱包并领币后，点击「使用计数器示例」。核对源码与扣款上限后用 SPC 确认。链上合约列表会显示发布高度、结算高度和激活状态。激活后打开详情，调用 Count，初值为 0。在钱包中调用 Incr，参数 n 填 1，等待成功回执。查看最新状态并重新调用 Count，结果应为 1。
+
+示例文件为 counter.contract，下载时保存为 counter.go。钱包也接受编译器输出的 .pkg，浏览器使用原始 DEFLATE 压缩，编译包上限为 32 MiB，压缩后上限为 2 MiB。已有的 DEFLATE 数据直接使用。合约包不提供源码只读查询。

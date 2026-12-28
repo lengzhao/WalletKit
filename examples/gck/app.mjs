@@ -339,6 +339,18 @@ function param(type,v){
     return n
   })
 }
+export async function deploymentBytes(file){
+  if(!file?.size||file.size>32*1024*1024)throw Error('请选择不超过 32 MiB 的编译包')
+  const magic='contract-artifact-v1\0'
+  let blob=file
+  if(await file.slice(0,magic.length).text()===magic){
+    if(!globalThis.CompressionStream)throw Error('浏览器不支持自动压缩，请使用新版 Chrome')
+    const stream=file.stream().pipeThrough(new CompressionStream('deflate-raw'))
+    blob=await new Response(stream).blob()
+  }
+  if(blob.size>2*1024*1024)throw Error('压缩包超过链上 2 MiB 上限，请精简合约后重新编译')
+  return new Uint8Array(await blob.arrayBuffer())
+}
 async function runMethod(){
   const q={Op:$('mode').value,Shard:positive('shard'),Gas:positive('gas')}
   if(q.Op==='CALL'){
@@ -360,8 +372,7 @@ async function runMethod(){
     if(!q.Source.trim())throw Error('请先上传或粘贴源码')
   }else{
     const file=$('codeFile').files[0]
-    if(!file||!file.size||file.size>2097152)throw Error('请选择不超过 2 MiB 的合约包')
-    const data=new Uint8Array(await file.arrayBuffer())
+    const data=await deploymentBytes(file)
     let hex=''
     for(const n of data)hex+=n.toString(16).padStart(2,'0')
     q.Code=hex
@@ -372,11 +383,25 @@ async function runMethod(){
 function handoff(){
   const send=location.hash.match(/^#send\/([a-f0-9]{64})$/i)
   const call=location.hash.match(/^#contract\/([1-9]\d*)\/([a-f0-9]{64})$/i)
-  if(!send&&!call)return
-  if(!token){show('hint','请先连接钱包，继续处理浏览器中的请求。');return}
+  const publish=location.hash==='#publish/source'||location.hash==='#publish/example'
+  const example=location.hash==='#publish/example'
+  const deploy=location.hash==='#deploy/package'
+  const raw=location.hash.match(/^#package\/1\/([a-f0-9]{64})\/([a-f0-9]{64})$/)
+  if(!send&&!call&&!publish&&!deploy&&!raw)return
+  if(!token){
+    show('hint',publish||deploy?'请先创建或解锁钱包，继续部署合约。首次使用请先领币。':'请先连接钱包，继续处理浏览器中的请求。')
+    return
+  }
   history.replaceState(null,'','#wallet')
   if(pending||busy){show('status','请先处理当前交易，再从浏览器打开。');return}
-  if(send){
+  if(publish||deploy){
+    panel('contract')
+    mode(publish?'PUBLISH':'DEPLOY')
+    $('shard').value='1'
+    if(example)$('fillExample').click()
+    else $(publish?'source':'codeFile').focus()
+  }else if(raw)openContract(1,raw[1],raw[2])
+  else if(send){
     panel('send')
     $('to').value=send[1].toLowerCase()
     $('amount').value=''
@@ -384,6 +409,16 @@ function handoff(){
   }else if(Number.isSafeInteger(Number(call[1])))openContract(Number(call[1]),call[2].toLowerCase())
 }
 if(browser){
+  action('fillExample',async()=>{
+    if($('source').value.trim())return '已保留当前源码。如需填入示例，请先清空编辑框。'
+    const res=await fetch('/counter.contract')
+    if(!res.ok)throw Error('示例加载失败，请重试')
+    const text=await res.text()
+    if(!text.startsWith('package contract'))throw Error('示例内容无效')
+    $('sourceFile').value=''
+    $('source').value=text
+    return '已填入计数器示例。发布后等待激活，调用 Count 读取，调用 Incr 增加计数。'
+  })
   action('loadContract',loadContract)
   action('runMethod',runMethod)
   $('method').onchange=fields
@@ -464,6 +499,9 @@ if(browser){
     input{flex:1;min-width:140px;max-width:100%}label{max-width:100%}label input{margin-left:6px;width:8em}
     button,.wallet{cursor:pointer;background:var(--blue);color:white;font-weight:600}
     .wallet{display:inline-block;margin-top:12px}button:hover,.wallet:hover{background:#103b40}
+    summary{cursor:pointer;margin-top:18px;font-weight:600;color:var(--blue)}li{margin:12px 0}ol{padding-left:22px}
+    article a{display:inline-block;margin:4px 0}article code{font-size:14px}article p{color:var(--ink)}
+    article a.wallet{margin:4px 0}article a.wallet+a.wallet{background:white;color:var(--blue)}
     output{color:var(--blue)}[role=alert]{color:#963b29}
   `
   let request
@@ -484,7 +522,7 @@ if(browser){
       if(!page.querySelector('body > h1'))throw Error('unavailable')
       // Import only public content, with local styles and navigation.
       for(const el of page.body.querySelectorAll('*')){
-        if(!el.matches('h1,h2,article,section,div,p,b,small,code,pre,dl,dt,dd,br,a,form,label,input,button,output')){
+        if(!el.matches('h1,h2,article,details,summary,ol,li,strong,section,div,p,b,small,code,pre,dl,dt,dd,br,a,form,label,input,button,output')){
           el.remove()
           continue
         }
@@ -493,10 +531,10 @@ if(browser){
         }
         if(el.matches('a')){
           const href=el.getAttribute('href')||''
-          if(/^http:\/\/localhost:18725\/#(send|contract)\//.test(href)){
+          if(/^http:\/\/localhost:18725\/#(send|contract|publish|deploy|package)\//.test(href)){
             el.href=href.slice(href.indexOf('#'))
             el.className='wallet'
-          }else if(/^\/(block|tx|address|contracts)[/?]/.test(href)){
+          }else if(/^\/(block|tx|address|contracts)(?:[/?]|$)/.test(href)){
             el.href=(el.hasAttribute('download')?'/explorer':'#explorer')+href
           }else el.removeAttribute('href')
         }
@@ -512,6 +550,10 @@ if(browser){
       root.append(retry)
     }
   }
+  root.addEventListener('click',event=>{
+    const a=event.target.closest('a')
+    if(a&&a.getAttribute('href')===location.hash){event.preventDefault();route()}
+  })
   root.addEventListener('submit',event=>{
     event.preventDefault()
     const form=event.target, path=form.getAttribute('action')
@@ -525,7 +567,7 @@ if(browser){
   function route(){
     request?.abort()
     const hash=location.hash
-    const wallet=/^#(wallet$|send\/|contract\/)/.test(hash)
+    const wallet=/^#(wallet$|send\/|contract\/|package\/|publish\/|deploy\/)/.test(hash)
     const path=hash.startsWith('#explorer/')?hash.slice(9):'/'
     const active=wallet?'walletNav':path.startsWith('/contracts')?'contractsNav':'overviewNav'
     for(const id of ['overviewNav','contractsNav','walletNav']){

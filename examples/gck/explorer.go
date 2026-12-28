@@ -10,7 +10,7 @@ import (
 )
 
 var explorerPath = regexp.MustCompile(`^/(?:search|contracts|(?:address|tx|block)/[A-Fa-f0-9]{64})?$`)
-var explorerHTTP = &http.Client{Timeout: 30 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+var explorerHTTP = &http.Client{Timeout: 45 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 
 // Forward only public Explorer routes. Wallet headers and credentials stay local.
 func serveExplorer(w http.ResponseWriter, r *http.Request) {

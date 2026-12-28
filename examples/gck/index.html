@@ -98,7 +98,7 @@ nav a[aria-current]{color:var(--blue);border-color:currentColor}
 <button class="primary" id="prepare">下一步 · 核对转账</button></div></div>
 <div id="contractBox" hidden>
 <div id="workspace">
-<div class="row"><h2>我的合约</h2><a href="#explorer/contracts">浏览合约 ↗</a></div>
+<div class="row"><h2>我的合约</h2><a href="#explorer/contracts">链上列表与部署指南 ↗</a></div>
 <small>本机保存最近 20 个地址。选择地址可刷新链上状态。</small>
 <div id="library"></div>
 <label>操作<select id="mode"><option value="CALL">导入与调用</option><option value="PUBLISH">发布源码</option><option value="DEPLOY">部署合约包</option></select></label>
@@ -113,10 +113,11 @@ nav a[aria-current]{color:var(--blue);border-color:currentColor}
 <div id="params"></div>
 <label id="limit">授权上限 · GCK<input id="allowance" inputmode="decimal" placeholder="默认为 0"></label>
 </div></div></div>
-<div id="publishFields" hidden><label>上传 Go 源码<input type="file" id="sourceFile" accept=".go,.txt"></label>
+<div id="publishFields" hidden>
+<button class="secondary" type="button" id="fillExample">填入计数器示例</button> <a href="/counter.contract" download="counter.go">下载示例</a><label>上传 Go 源码<input type="file" id="sourceFile" accept=".go,.txt"></label>
 <label>合约源码<textarea id="source" rows="7" placeholder="也可以在此粘贴源码" spellcheck="false"></textarea></label>
-<small>使用开发网默认编译器和运行时，发布后需等待合约激活。</small></div>
-<div id="deployFields" hidden><label>选择压缩合约包<input type="file" id="codeFile"></label><small>选择链工具生成的二进制包，最大 2 MiB。</small></div>
+<small>源码会公开，请勿上传密钥。确认发布后，在链上列表等待激活。示例用 Count 读取、Incr 写入。</small></div>
+<div id="deployFields" hidden><label>选择编译包<input type="file" id="codeFile"></label><small>可上传编译生成的 .pkg（最大 32 MiB），钱包会自动压缩。压缩后不得超过 2 MiB。</small></div>
 <div id="execute" hidden><label>Gas 上限<input id="gas" inputmode="numeric" value="3000000"></label>
 <button class="primary" id="runMethod">下一步 · 核对合约交易</button></div>
 <output id="answer"></output>

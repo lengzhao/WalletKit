@@ -102,8 +102,13 @@ func runChromeRoute(t *testing.T, title, script, route string) {
 	html, _ := files.ReadFile("index.html")
 	app, _ := files.ReadFile("app.mjs")
 	h := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/counter.contract" {
+			code, _ := files.ReadFile("counter.contract")
+			w.Write(code)
+			return
+		}
 		if strings.HasPrefix(r.URL.Path, "/explorer/") {
-			fmt.Fprintf(w, `<header>old</header><h1>%s</h1><form action="/search"><input name="q" value="42"></form><a href="/block/%064d">block</a><a href="http://localhost:18725/#send/%064d">send</a><form method="post" action="/contracts?at=1"><input name="method" value="Read"></form><output>%s</output>`, r.URL.RequestURI(), 1, 2, r.PostFormValue("method"))
+			fmt.Fprintf(w, `<header>old</header><h1>%s</h1><form action="/search"><input name="q" value="42"></form><a href="/block/%064d">block</a><a href="http://localhost:18725/#send/%064d">send</a><form method="post" action="/contracts?at=1"><input name="method" value="Read"></form><output>%s</output><details><summary>指南</summary><ol><li>计数器</li></ol></details><a href="http://localhost:18725/#publish/example">部署</a><a href="/contracts">返回</a>`, r.URL.RequestURI(), 1, 2, r.PostFormValue("method"))
 			return
 		}
 		if r.URL.Path == "/app.mjs" {
@@ -231,4 +236,28 @@ $("walletNav").click()
 await waitFor(()=>!$("wallet").hidden)
 if($("amount").value==="12"&&$("walletNav").getAttribute("aria-current")==="page")document.title="PASS explorer home"
 `, "/")
+}
+
+func TestChromeGuide(t *testing.T) {
+	runChromeRoute(t, "PASS guide", `
+const root=$("chain").shadowRoot
+const until=async check=>{for(let i=0;i<160;i++){if(check())return;await new Promise(r=>setTimeout(r,10))}throw Error("timeout")}
+await until(()=>root.querySelector("details li"))
+if(!root.querySelector('a[href="#explorer/contracts"]'))throw Error("back")
+root.querySelector('a[href="#publish/example"]').click()
+await until(()=>!$("wallet").hidden)
+if($("source").value||!location.hash.startsWith("#publish"))throw Error("locked")
+token="test"
+$("entry").hidden=true
+$("home").hidden=false
+handoff()
+await until(()=>$("source").value.includes("func Incr")&&!busy)
+if($("mode").value!=="PUBLISH"||$("source").value.indexOf("//vm:view")<0||pending)throw Error("example")
+$("source").value="draft"
+await $("fillExample").onclick()
+if($("source").value!=="draft")throw Error("draft")
+location.hash="#deploy/package"
+await until(()=>$("mode").value==="DEPLOY")
+if(!pending&&$("gas").value==="15000000")document.title="PASS guide"
+`, "/#explorer/contracts")
 }
