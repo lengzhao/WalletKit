@@ -3,7 +3,7 @@
   "description": "Local GoChainKit test transfers",
   "proposedName": "GCK Local Test",
   "source": {
-    "shasum": "2FsBquo9m2dPt6ueUG1dTh3IpYxSmFdZT6757UIqK1c=",
+    "shasum": "KArUjX1IxnKtVYoJPXoBwzUf05wZpCBpuT9HkVm/1tI=",
     "location": {
       "npm": {
         "filePath": "dist/bundle.js",

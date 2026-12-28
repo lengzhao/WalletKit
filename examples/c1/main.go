@@ -121,7 +121,7 @@ func (s *server) call(ctx context.Context, op string, q request) (any, error) {
 	case "register", "login":
 		// Each ceremony gets its own store. Browser metadata is untrusted until UV succeeds.
 		store := passkey.NewMemStore()
-		svc, e := passkey.New(passkey.Config{RPID: "localhost", RPDisplayName: "C1 Local", RPOrigins: []string{origin}}, store)
+		svc, e := passkey.New(passkey.Config{RPID: "localhost", RPDisplayName: "GCK Explorer", RPOrigins: []string{origin}}, store)
 		if e != nil {
 			return nil, e
 		}
@@ -132,7 +132,7 @@ func (s *server) call(ctx context.Context, op string, q request) (any, error) {
 		} else if _, e = m.public(); e != nil {
 			return nil, e
 		}
-		name := "C1 " + stringID(m.Handle)[:10]
+		name := "GCK " + stringID(m.Handle)[:10]
 		store.PutUser(passkey.User{ID: m.Handle, Name: name, DisplayName: name})
 		p := pending{expires: time.Now().Add(3 * time.Minute), svc: svc, meta: m}
 		if op == "register" {
@@ -153,6 +153,7 @@ func (s *server) call(ctx context.Context, op string, q request) (any, error) {
 		if e != nil {
 			return nil, e
 		}
+		// Keep the original unlock domain for existing accounts.
 		p.intent = passkey.Intent{ChainID: "C1", Account: stringID(m.ID), Payload: []byte("unlock/" + origin)}
 		id, o, e := svc.BeginAuthorization(ctx, u, p.intent)
 		if e != nil {
@@ -245,7 +246,7 @@ func stringID(b []byte) string { return base64.RawURLEncoding.EncodeToString(b) 
 func (s *server) fund(ctx context.Context, addr string) (any, error) {
 	script := os.Getenv("C1_SCRIPT")
 	if script == "" {
-		return nil, errors.New("C1_SCRIPT required")
+		return nil, errors.New("本地测试网尚未配置水龙头")
 	}
 	s.mu.Lock()
 	now := time.Now()

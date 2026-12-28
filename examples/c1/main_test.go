@@ -6,6 +6,7 @@ import (
 	"encoding/base64"
 	"encoding/hex"
 	"os"
+	"strings"
 	"testing"
 	"time"
 
@@ -67,6 +68,10 @@ func TestFlow(t *testing.T) {
 	}
 	a := virtualauthn.New("localhost", origin)
 	r := call("register", request{}).(object)
+	options := r["options"].(*protocol.CredentialCreation).Response
+	if options.RelyingParty.Name != "GCK Explorer" || !strings.HasPrefix(options.User.Name, "GCK ") || options.User.DisplayName != options.User.Name {
+		t.Fatal("unexpected registration labels")
+	}
 	reg := request{ID: r["id"].(string), Credential: a.Create(r["options"].(*protocol.CredentialCreation))}
 	first := call("registered", reg).(object)
 	reject("registered", reg)
@@ -156,7 +161,9 @@ func TestNativePayment(t *testing.T) {
 	}
 	p := pending{meta: metadata{ID: a.ID}, payment: pay}
 	r := native.PaymentRequest(pay, a.ID)
-	if r.Total.Currency != "GCK" || r.Total.Value != "0.000000000000000123" || r.Instrument.DisplayName != "C1 · fee "+pay.Fee.Coins()+" GCK" {
+	fee := " · fee " + pay.Fee.Coins() + " GCK"
+	if r.Total.Currency != "GCK" || r.Total.Value != "0.000000000000000123" || r.Instrument.DisplayName != pay.InstrumentName ||
+		(pay.InstrumentName != "GCK"+fee && pay.InstrumentName != "C1"+fee) {
 		t.Fatal("unexpected SPC display", r)
 	}
 	bad := spcAssert(t, a, r, nil, func(m map[string]any) { m["payeeName"] = "other" })

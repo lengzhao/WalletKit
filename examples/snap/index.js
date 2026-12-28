@@ -82,7 +82,7 @@ export async function onRpcRequest({ origin, request: { method, params } }) {
       : integer(fees.gasPrice, 128n) || 1n;
     check(balance >= amount + fee, "Insufficient funds");
     const lines = [
-      "LOCAL TEST • " + format + " • Shard 1",
+      "LOCAL TEST • " + (legacy ? format : "GoChainKit") + " • Shard 1",
       "Chain " + chain,
       "From " + address,
       "To " + to,

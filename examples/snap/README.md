@@ -6,7 +6,7 @@
 
 1. Node 22，在解包目录运行 `npm start` 即可提供已打包版本。用安装了 Flask 的测试配置打开 http://localhost:18706 ，点击连接并审阅权限。示例页 index.html 的 invoke 函数只用 wallet_requestSnaps 和 wallet_invokeSnap 管理和调用 Snap。未使用以太坊链 RPC。
 2. 让本地原生 Gateway 在 127.0.0.1:31880 提供 /v1 接口。若 T07 端口不同，修改 index.js 与 test.mjs 中的端口，重新构建并重新连接。不要将端口映射到公网。用 `curl http://127.0.0.1:31880/v1/shards` 找到 id=1 的 chain，与本地创世配置独立核对。只接受 64 位小写 hex。账户响应需包含 X-Shard: 1、address 和十进制字符串 balance、nonce。
-3. 点击查看账户，用同一 C1 网络的 CLI 或适配 C1 的网页钱包向该地址发测试币。查询余额，记录双方初值。选 c1，输入已核对的 chain、对方地址及最小单位整数字符串。先取消一次，核对 nonce、余额未变。再逐项核对 Flask 显示的链、双方、金额、费用和 nonce 后批准。超时先查交易和账户再决定是否重试。
+3. 点击查看账户，用同一 GoChainKit 网络的 CLI 或网页钱包向该地址发测试币。查询余额，记录双方初值。选 GoChainKit，输入已核对的 chain、对方地址及最小单位整数字符串。先取消一次，核对 nonce、余额未变。再逐项核对 Flask 显示的链、双方、金额、费用和 nonce 后批准。超时先查交易和账户再决定是否重试。
 4. 返回 id 和 status 只代表网关响应。用 `curl "http://127.0.0.1:31880/v1/transactions/$ID?shard=1"` 和 `curl "http://127.0.0.1:31880/v1/shards/1/receipts/$ID"` 查交易和回执。用 CLI 和网页交叉核对成功回执、付款方扣款金额加实际费、nonce +1 和收款方增量。记录脱敏 ID、余额差和版本。不要记录熵、密钥或助记词。
 
 调用参数示例（在示例页相同来源，连接后）
@@ -34,7 +34,8 @@ Node 22.17.1，npm 10.9.2，Go 1.27.3。准备上列版本的两个源码目录�
 
 ```sh
 export GCK="$PWD/../../../GoChainKit"
-export WALLETKIT="$PWD/../.."
+export WALLETKIT="$(mktemp -d)"
+git -C ../.. archive 03d27c4d89fbd82164995fcdd35abd11a59ea697 | tar -x -C "$WALLETKIT"
 npm ci --ignore-scripts
 npm test
 node smoke.mjs

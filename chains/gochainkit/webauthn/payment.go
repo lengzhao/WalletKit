@@ -60,7 +60,7 @@ func PrepareC1(ctx context.Context, gw *gateway.Gateway, pub []byte, recipient, 
 		return Prepared{}, e
 	}
 	if platform.ShardCount != 1 || platform.ChainID(1) == "" {
-		return Prepared{}, errors.New("expected C1 root")
+		return Prepared{}, errors.New("expected a single root shard")
 	}
 	state, e := gw.Account(ctx, 1, addr)
 	if e != nil {
@@ -99,7 +99,7 @@ func Finish(payment wallet.SPCPayment, id, credential []byte) (query.Signed, err
 	return payment.Finish(r.AuthenticatorData, r.ClientDataJSON, r.Signature)
 }
 
-// PaymentRequest builds the browser request for the localhost C1 payment profile.
+// PaymentRequest builds the browser request for the localhost GCK payment profile.
 func PaymentRequest(pay wallet.SPCPayment, id []byte) *passkey.PaymentRequest {
 	return &passkey.PaymentRequest{
 		CredentialIDs: []string{stringID(id)}, Challenge: stringID(pay.Challenge),

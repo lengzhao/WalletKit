@@ -1,4 +1,4 @@
-# C1 原生 Passkey 测试钱包
+# GCK Explorer 与原生 Passkey 测试钱包
 
 使用 GoChainKit v0.2.0，凭据解析与原生交易准备见 [webauthn](../../chains/gochainkit/webauthn/payment.go)。仅供隔离的单根片测试网使用。由 Atlas 启动独立环境后，从 http://localhost:18725 打开。服务监听 127.0.0.1:18725，网关固定为 http://127.0.0.1:31900。单独运行钱包服务时，在同一网络命名空间内执行
 
@@ -47,3 +47,11 @@ C1_DEV_SPC=1/PUBLISH,1/DEPLOY,1/CALL scripts/c1-spc.sh run
 确认前核对网络、片、账户、操作、目标、方法、参数、Gas、核对码及扣款上限。原生 GCK 上限为 Allowance + MaxFee，不含代币、NFT 和长期授权的影响。编辑后须重新预览。提交超时按原片及交易 ID 查询，不自动重发。
 
 可选测试环境变量 `C1_TEST_CHROME` 指向 Chrome 可执行文件，用隔离配置模拟确认与取消。设置 `C1_DEPLOY_FIXTURE` 可运行原包 Relay 样本回归，样本为 1315351 字节，SHA256 为 `221ff29bc52076a8ff790b3e614ba359cffe3037313bf5d2dfbdd445041528fa`。这些测试不代表物理认证器或真实资产验证。
+
+## 展示名称与兼容性
+
+统一入口为 GCK Explorer，网络标签为「本地测试网」。新注册使用 GCK 账户名。已有 Passkey 的名称由设备保存，继续使用原凭据即可。不要删除站点数据或重新注册来改名。
+
+保留 localhost:18725、RP ID、用户句柄、解锁域、浏览器存储键和加密附加数据。c1 路径、C1_* 环境变量、PrepareC1 和 Snap 的 c1 编码值均为已有接口。
+
+SPC 支付工具名称属于签名内容。仅在已统一升级的隔离本地网设置 GCK_SPC_DISPLAY=1，运行 scripts/c1-spc.sh test 或 build，配套 GoChainKit 所有节点须使用 -tags gckdisplay。旧网和固定版依赖默认继续使用原名称。已有 GCK 签名交易上链后，回退至只识别旧名称的节点将无法完整重放交易。

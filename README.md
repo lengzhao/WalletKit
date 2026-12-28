@@ -39,7 +39,7 @@ proof, err := walletkit.Sign(ctx, adapter, account, tx, signer)
 | 核心签名、内存 Ed25519 | 主线 | 离线示例与 [适配器契约测试](wallettest/adapter.go) |
 | [GoChainKit](docs/gochainkit.md) 交易与加密密钥库 | 主线 | 离线验签、本地双片节点提交与回执。跨片仅核对源片 |
 | [Passkey 授权与 SPC](docs/spc.md) | 主线 | 模拟认证器和浏览器演练。真机显示限制见兼容表 |
-| [C1 原生 WebAuthn 支付](examples/c1/) | 主线 | 虚拟认证器签名与本地验签，真实结算需另启测试网 |
+| [GCK 原生 WebAuthn 支付](examples/c1/) | 主线 | 虚拟认证器签名与本地验签，真实结算需另启测试网 |
 | EVM、Solana、Bitcoin | 独立开发分支 | 不在主线测试范围 |
 
 [模块边界与 API 迁移](docs/architecture.md) · [开发路线](docs/roadmap.md)
@@ -52,6 +52,6 @@ proof, err := walletkit.Sign(ctx, adapter, account, tx, signer)
 
 连接真实 GoChainKit 本地网关、切换分片并用 SPC 批准测试转账，见 [启动与联调指南](docs/localhost-wallet.md)。
 
-## 本地 C1 根片测试网
+## 本地根片测试网
 
 使用同一网关运行 [WebAuthn/SPC 钱包与水龙头](examples/c1/) 和 [MetaMask Flask Snap](examples/snap/)。仅使用本地测试币。

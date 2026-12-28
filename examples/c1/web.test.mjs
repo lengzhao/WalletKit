@@ -4,6 +4,8 @@ import {randomBytes} from 'node:crypto'
 const base=process.argv[2]
 const send=globalThis.fetch
 const html=await (await send(base+'/')).text()
+assert.match(html, /<span class="tag">本地测试网<\/span>/)
+assert.doesNotMatch(html, /\bC1\b/i)
 const els=Object.fromEntries([...html.matchAll(/id="(\w+)"/g)].map(m=>[m[1],{value:''}]))
 globalThis.document={getElementById:id=>els[id],querySelectorAll:()=>Object.values(els)}
 let options,payment,aborted=true

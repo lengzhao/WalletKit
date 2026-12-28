@@ -12,7 +12,7 @@ const fixed = (n, width) => bytes(n.toString(16).padStart(width * 2, "0"));
 const frame = (v) => join(fixed(v.length, 8), v);
 const raw = Uint8Array.of.bind(Uint8Array);
 
-// Only the deterministic CBOR subset used by the C1 Transfer call.
+// Only the deterministic CBOR subset used by the GoChainKit Transfer call.
 function uint(n) {
   if (n < 24n) return raw(Number(n));
   const i = [8n, 16n, 32n, 64n].findIndex((bits) => n < 1n << bits);
