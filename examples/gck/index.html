@@ -67,7 +67,7 @@ nav a[aria-current]{color:var(--blue);border-color:currentColor}
 <main id="chain" aria-label="区块浏览器"></main>
 <main id="wallet" hidden>
 <div id="entry">
-<aside><div class="eyebrow">GCK &nbsp; / &nbsp; ROOT 01</div><h1>你的测试钱包</h1><small>在本机管理密钥，用设备验证确认转账。</small>
+<aside><div class="eyebrow">GCK &nbsp; / &nbsp; SPC</div><h1>你的测试钱包</h1><small>在本机管理密钥，用设备验证确认转账。</small>
 <svg viewBox="0 0 440 318" aria-hidden="true">
 <defs><linearGradient id="sun" x2="0" y2="1"><stop stop-color="#ffda98"/><stop offset="1" stop-color="#ef875a"/></linearGradient></defs>
 <circle cx="292" cy="148" r="100" fill="url(#sun)"/>
@@ -82,15 +82,15 @@ nav a[aria-current]{color:var(--blue);border-color:currentColor}
 <path fill="#fff4d9" d="M126 63 244 26 181 105 169 75Z"/><path fill="#ee9d6d" d="M169 75 244 26 180 81 181 105Z"/>
 </svg></aside>
 <div class="panel">
-<h2 id="intro">创建钱包</h2><p id="hint">用设备 Passkey 管理原生账户。请保留本浏览器站点数据，清除后将无法在这里找回地址。转账需要安全支付确认（SPC）。</p>
-<button class="primary" id="create">创建钱包 →</button><button class="primary" id="restore" hidden>验证 Passkey 并进入 →</button>
-<small>刷新或锁定后，请在同一浏览器使用原 Passkey 解锁。请保留本站数据。</small>
+<h2 id="intro">创建钱包</h2><p id="hint">首次使用时创建一个 SPC 支付凭据。转账、发布和写入合约时，请在设备上确认交易。</p>
+<button class="primary" id="create">创建钱包 →</button><button class="primary" id="restore" hidden>打开 SPC 钱包 →</button>
+<small>打开钱包无需登录，同一浏览器的使用者可以查看余额和地址。请保留本站数据。</small>
 </div></div>
 <div id="home" hidden>
 <aside><div class="row"><span class="eyebrow">可用余额 · GCK</span><button id="refresh">刷新余额</button></div>
-<output id="balance">—</output><small>根片 1 · 1 GCK = 10¹⁸ 最小单位</small><hr>
+<label>余额、领币与本片转账的分片<input id="payShard" inputmode="numeric" value="1"></label><output id="balance">—</output><small>1 GCK = 10¹⁸ 最小单位</small><hr>
 我的收款地址<code id="address"></code><div class="row"><button id="copy">复制地址</button><a id="historyLink">地址记录</a></div>
-<hr><div class="row"><button id="lock">锁定钱包</button></div>
+<hr><div class="row"><button id="lock">关闭钱包</button></div>
 <details><summary>链上信息</summary><output id="network"></output></details></aside>
 <div class="panel">
 <div class="tabs"><button id="sendTab" class="selected">转账</button><button id="fundTab">领币</button><button id="contractTab">合约</button><button id="txTab">查交易</button></div>

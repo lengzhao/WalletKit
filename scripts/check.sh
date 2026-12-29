@@ -19,3 +19,9 @@ if grep -E '^(net/http$|github.com/go-webauthn/|github.com/lengzhao/(GoChainKit/
   echo 'Unexpected offline signing dependency' >&2
   exit 1
 fi
+
+# The shared custody and proof packages must build without a chain, browser or RPC.
+if go list -deps ./cap/... ./keystore/... ./signer/domain ./spc | grep -E '^(net/http$|github.com/go-webauthn/|github.com/lengzhao/(GoChainKit/|WalletKit/(passkey|chains/)))'; then
+  echo 'Unexpected chain, browser or transport dependency in WalletKit signing core' >&2
+  exit 1
+fi

@@ -8,12 +8,15 @@ assert.match(html, /<span class="tag">本地测试网<\/span>/)
 assert.doesNotMatch(html, /\bC1\b/i)
 const els=Object.fromEntries([...html.matchAll(/id="(\w+)"/g)].map(m=>[m[1],{value:''}]))
 globalThis.document={getElementById:id=>els[id],querySelectorAll:()=>Object.values(els)}
-let options,payment,aborted=true
+els.payShard.value="1"
+let options,payment,aborted=true,submissions=0
 globalThis.fetch=async(path,init)=>{
   const body=JSON.parse(init.body)
+  if(path==='/submit')submissions++
   assert(!('password' in body || 'backup' in body))
   const res=await send(base+path,{...init,headers:{...init.headers,Origin:'http://localhost:18725'}})
-  if(res.ok && ['/register','/login'].includes(path))options=(await res.clone().json()).options
+  assert.ok(!['/login','/unlock'].includes(path))
+  if(res.ok && path==='/register')options=(await res.clone().json()).options
   if(res.ok && path==='/prepare')payment=(await res.clone().json()).payment
   return res
 }
@@ -26,7 +29,12 @@ async function virtual(path,body){
   }
   return c
 }
-navigator.credentials={create:()=>virtual('/virtual-create',options),get:()=>virtual('/virtual-get',options)}
+let enrollments=0
+navigator.credentials={create:({publicKey})=>{
+  assert.equal(publicKey.extensions.payment.isPayment,true)
+  enrollments++
+  return virtual('/virtual-create',options)
+}}
 globalThis.PaymentRequest=class {
   constructor([method],details){
     assert.equal(method.supportedMethods,'secure-payment-confirmation')
@@ -73,18 +81,20 @@ const address=els.address.textContent
 assert.match(address,/^[a-f0-9]{64}$/)
 els.address.textContent=''
 await import('./app.mjs?reload')
+navigator.credentials=undefined
 await click('restore')
+assert.equal(enrollments,1)
 assert.equal(els.address.textContent,address)
 if(process.env.GCK_WEB!=='1'){
   // Exercise the real UI without a gateway. Record every outgoing operation.
   const calls=[]
   let serial=0, shows=0
   globalThis.fetch=async(path,init)=>{
-    const {to,amount,id}=JSON.parse(init.body)
+    const {to,amount,id,shard}=JSON.parse(init.body)
     calls.push([path,id])
     if(path!=='/prepare')return Response.json({})
     payment={payeeName:to,total:{currency:'GCK',value:amount},credentialIds:['AQ'],challenge:'Ag'}
-    return Response.json({payment,id:String(++serial),chain:'abcd',nonce:'9007199254740993',fee:'1'})
+    return Response.json({payment,shard,id:String(++serial),chain:'abcd',nonce:'9007199254740993',fee:'1'})
   }
   const original=PaymentRequest.prototype.show
   PaymentRequest.prototype.show=function(){shows++;return original.call(this)}
@@ -112,28 +122,50 @@ if(process.env.GCK_WEB!=='1'){
   await click('confirm')
   assert.equal(els.confirm.disabled,true)
   assert.deepEqual(calls,['1','2','3','4'].flatMap(id=>[['/prepare',undefined],['/cancel',id]]))
+  els.payShard.value='2'
+  await click('prepare')
+  assert.match(els.summary.textContent,/执行片 2/)
+  els.payShard.value='1'
+  await els.payShard.oninput()
+  assert.equal(els.confirm.disabled,true)
+  assert.deepEqual(calls.at(-1),['/cancel','5'])
+  assert.equal(submissions,0)
   process.exit(0)
 }
-await click('fund')
-assert.ok(els.tx.value)
-async function settle(expected){
-  for(let i=0;i<45;i++){
-    await new Promise(resolve=>setTimeout(resolve,1000))
-    await click('refresh')
-    if(els.balance.title===expected+' GCK')return
+const dual=process.env.GCK_WEB_DUAL==='1'
+for(const shard of dual?[1,2]:[1]){
+  if(shard===2)await new Promise(resolve=>setTimeout(resolve,61000)) // faucet cooldown
+  els.payShard.value=String(shard)
+  await els.payShard.oninput()
+  els.tx.value=''
+  const before=submissions
+  aborted=true
+  await click('fund')
+  assert.ok(els.tx.value)
+  async function settle(expected){
+    for(let i=0;i<45;i++){
+      await new Promise(resolve=>setTimeout(resolve,1000))
+      await click('refresh')
+      if(els.balance.title===expected+' GCK')return
+    }
+    assert.fail('balance mismatch')
   }
-  assert.fail('balance mismatch')
+  await settle('10000')
+  assert.equal(els.address.textContent,address)
+  els.to.value=randomBytes(32).toString('hex')
+  els.amount.value='1.2500'
+  await click('prepare')
+  await click('confirm')
+  assert.match(els.status.textContent,/已取消/)
+  assert.equal(submissions,before)
+  aborted=false
+  await click('prepare')
+  await click('confirm')
+  assert.equal(submissions,before+1)
+  assert.equal(els.receiptShard.value,String(shard))
+  if(shard===2)assert.match(payment.instrument.displayName,/^GCK S2 · fee /)
+  await settle(shard===2?'9998.749999999999999998':'9998.749999999999999999')
+  await click('receipt')
+  assert.match(els.result.textContent,/执行成功/)
+  console.log('confirmed',shard,els.tx.value)
 }
-await settle('10000')
-els.to.value=randomBytes(32).toString('hex')
-els.amount.value='1.2500'
-await click('prepare')
-await click('confirm')
-assert.match(els.status.textContent,/已取消/)
-aborted=false
-await click('prepare')
-await click('confirm')
-await settle('9998.749999999999999999')
-await click('receipt')
-assert.match(els.result.textContent,/执行成功/)
-console.log('confirmed',els.tx.value)

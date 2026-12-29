@@ -5,7 +5,7 @@ import (
 	"context"
 	"crypto/rand"
 	"embed"
-	"encoding/base64"
+
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -22,15 +22,13 @@ import (
 	"sync"
 	"time"
 
-	"github.com/go-webauthn/webauthn/protocol"
-	"github.com/go-webauthn/webauthn/webauthn"
 	query "github.com/lengzhao/GoChainKit/cap/query/account"
 	accountclient "github.com/lengzhao/GoChainKit/client/account"
 	"github.com/lengzhao/GoChainKit/client/gateway"
 	"github.com/lengzhao/GoChainKit/common/asset"
+	"github.com/lengzhao/GoChainKit/model/system"
 	wallet "github.com/lengzhao/GoChainKit/wallet/account"
 	native "github.com/lengzhao/WalletKit/chains/gochainkit/webauthn"
-	"github.com/lengzhao/WalletKit/passkey"
 )
 
 const origin = "http://localhost:18725"
@@ -38,24 +36,13 @@ const origin = "http://localhost:18725"
 //go:embed index.html app.mjs counter.contract
 var files embed.FS
 
-type metadata struct {
-	Handle, ID, COSE []byte
-	BackupEligible   bool
-}
-
-func (m metadata) public() ([]byte, error) {
-	if len(m.Handle) != 32 || len(m.ID) == 0 {
-		return nil, errors.New("invalid credential metadata")
-	}
-	return native.PublicKey(m.COSE)
-}
+type metadata = native.Credential
 
 type pending struct {
-	expires time.Time
-	meta    metadata
-	svc     *passkey.Service
-	intent  passkey.Intent
-	payment wallet.SPCPayment
+	expires      time.Time
+	meta         metadata
+	registration *native.Registration
+	payment      wallet.SPCPayment
 }
 type server struct {
 	deployments []query.Signed
@@ -113,69 +100,40 @@ func (s *server) call(ctx context.Context, op string, q request) (any, error) {
 			return nil, e
 		}
 		receipt, e := accountclient.DecodeReceipt(raw)
+		if e != nil {
+			return nil, e
+		}
 		out := object{"transaction": st, "receipt": receipt}
-		if e == nil && receipt.Status == "success" && receipt.Contract != "" && s.deployment(receipt.ID).Shard == q.Shard {
+		if target, err := asset.ParseAddress(strings.TrimPrefix(receipt.Contract, "contract_")); err == nil && system.Reserved(target) {
+			out["systemContract"] = true
+		}
+		if receipt.Status == "success" && receipt.Contract != "" && s.deployment(receipt.ID).Shard == q.Shard {
 			out["localDeploy"] = true
 		}
 		return out, e
-	case "register", "login":
-		// Each ceremony gets its own store. Browser metadata is untrusted until UV succeeds.
-		store := passkey.NewMemStore()
-		svc, e := passkey.New(passkey.Config{RPID: "localhost", RPDisplayName: "GCK Explorer", RPOrigins: []string{origin}}, store)
-		if e != nil {
-			return nil, e
+	case "register":
+		registration, opts, err := native.BeginRegistration(ctx)
+		if err != nil {
+			return nil, err
 		}
+		s.save(registration.ID(), pending{expires: time.Now().Add(3 * time.Minute), registration: registration})
+		return object{"id": registration.ID(), "options": opts}, nil
+	case "registered", "open":
+		// Public metadata selects an account. It never proves ownership.
+		// Every submission still requires the device's transaction-specific SPC proof.
 		m := q.Meta
-		if op == "register" {
-			m = metadata{Handle: make([]byte, 32)}
-			rand.Read(m.Handle)
-		} else if _, e = m.public(); e != nil {
-			return nil, e
-		}
-		name := "GCK " + stringID(m.Handle)[:10]
-		store.PutUser(passkey.User{ID: m.Handle, Name: name, DisplayName: name})
-		p := pending{expires: time.Now().Add(3 * time.Minute), svc: svc, meta: m}
-		if op == "register" {
-			id, o, e := svc.BeginPaymentRegistration(ctx, m.Handle, nil)
-			if e != nil {
-				return nil, e
-			}
-			o.Response.Parameters = []protocol.CredentialParameter{{Type: protocol.PublicKeyCredentialType, Algorithm: -7}}
-			s.save(id, p)
-			return object{"id": id, "options": o}, nil
-		}
-		c := webauthn.Credential{ID: m.ID, PublicKey: m.COSE}
-		c.Flags.BackupEligible = m.BackupEligible
-		if e = store.AddCredential(ctx, m.Handle, c, nil); e != nil {
-			return nil, e
-		}
-		u, e := store.User(ctx, m.Handle)
-		if e != nil {
-			return nil, e
-		}
-		p.intent = passkey.Intent{ChainID: "GCK", Account: stringID(m.ID), Payload: []byte("unlock/" + origin)}
-		id, o, e := svc.BeginAuthorization(ctx, u, p.intent)
-		if e != nil {
-			return nil, e
-		}
-		s.save(id, p)
-		return object{"id": id, "options": o}, nil
-	case "registered", "unlock":
-		p, e := s.take(q.ID)
-		if e != nil || p.svc == nil {
-			return nil, errors.New("invalid ceremony")
-		}
-		m := p.meta
 		if op == "registered" {
-			c, e := p.svc.FinishRegistration(ctx, q.ID, q.Credential)
+			p, e := s.take(q.ID)
+			if e != nil || p.registration == nil {
+				return nil, errors.New("invalid registration")
+			}
+			m, e = p.registration.Finish(ctx, q.Credential)
 			if e != nil {
 				return nil, e
 			}
-			m.ID, m.COSE, m.BackupEligible = c.ID, c.PublicKey, c.Flags.BackupEligible
-		} else if _, e = p.svc.FinishAuthorization(ctx, q.ID, p.intent, q.Credential); e != nil {
-			return nil, e
+
 		}
-		pub, e := m.public()
+		pub, e := m.PublicKey()
 		if e != nil {
 			return nil, e
 		}
@@ -211,25 +169,28 @@ func (s *server) call(ctx context.Context, op string, q request) (any, error) {
 	session, ok := s.requests[q.Token]
 	s.mu.Unlock()
 	if !ok || !strings.HasPrefix(q.Token, "session/") || time.Now().After(session.expires) {
-		return nil, errors.New("请刷新后重新验证 Passkey")
+		return nil, errors.New("请刷新后重新打开钱包")
 	}
-	pub, e := session.meta.public()
+	pub, e := session.meta.PublicKey()
 	if e != nil {
 		return nil, e
 	}
 	addr, _ := wallet.SPCAddress(pub)
+	if q.Shard == 0 {
+		q.Shard = 1
+	}
 	switch op {
 	case "inspect", "view":
 		return s.inspect(ctx, op, pub, q.Contract)
 	case "faucet":
-		return s.fund(ctx, hex.EncodeToString(addr[:]))
+		return s.fund(ctx, hex.EncodeToString(addr[:]), q.Shard)
 	case "balance":
-		return s.gw.Account(ctx, 1, addr)
+		return s.gw.Account(ctx, q.Shard, addr)
 	case "prepare":
 		if q.Contract != nil {
 			return s.contract(ctx, session.meta, pub, *q.Contract)
 		}
-		prepared, e := native.PrepareRootTransfer(ctx, s.gw, pub, q.To, q.Amount)
+		prepared, e := native.PrepareTransfer(ctx, s.gw, q.Shard, pub, q.To, q.Amount)
 		if e != nil {
 			return nil, e
 		}
@@ -237,12 +198,12 @@ func (s *server) call(ctx context.Context, op string, q request) (any, error) {
 		id := "pay/" + rand.Text()
 		s.save(id, pending{expires: time.Now().Add(2 * time.Minute), meta: session.meta, payment: pay})
 		r := native.PaymentRequest(pay, session.meta.ID)
-		return object{"id": id, "payment": r, "fee": pay.Fee.String(), "nonce": fmt.Sprint(prepared.Nonce), "chain": prepared.Chain}, nil
+		return object{"id": id, "payment": r, "fee": pay.Fee.String(), "nonce": fmt.Sprint(prepared.Nonce), "chain": prepared.Chain, "shard": q.Shard}, nil
 	}
 	return nil, errors.New("unknown action")
 }
-func stringID(b []byte) string { return base64.RawURLEncoding.EncodeToString(b) }
-func (s *server) fund(ctx context.Context, addr string) (any, error) {
+
+func (s *server) fund(ctx context.Context, addr string, shard uint64) (any, error) {
 	script := os.Getenv("GCK_SCRIPT")
 	if script == "" {
 		return nil, errors.New("本地测试网尚未配置水龙头")
@@ -256,7 +217,7 @@ func (s *server) fund(ctx context.Context, addr string) (any, error) {
 	s.next = now.Add(10 * time.Second)
 	s.claims[addr] = now.Add(time.Minute)
 	s.mu.Unlock()
-	out, e := exec.CommandContext(ctx, "bash", script, "wallet", "transfer", "--key", "account-000", "--shard", "1", "--to", addr, "--amount-gck", "10000").Output()
+	out, e := exec.CommandContext(ctx, "bash", script, "wallet", "transfer", "--key", "account-000", "--shard", fmt.Sprint(shard), "--to", addr, "--amount-gck", "10000").Output()
 	if e != nil {
 		return nil, fmt.Errorf("faucet CLI: %w", e)
 	}

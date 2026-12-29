@@ -18,12 +18,15 @@ func TestWeb(t *testing.T) {
 		t.Skip("Node 22 required")
 	}
 	s := newServer()
+	if url := os.Getenv("GCK_TEST_GATEWAY"); url != "" {
+		s.gw.BaseURL = url
+	}
 	a := virtualauthn.New("localhost", origin)
 	h := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case "/balance":
 			if os.Getenv("GCK_WEB") != "1" {
-				w.Write([]byte(`{"balance":"0","nonce":"0"}`))
+				w.Write([]byte(`{"shard":1,"balance":"0","nonce":"0"}`))
 				return
 			}
 			r.Host = "localhost:18725"
@@ -35,13 +38,6 @@ func TestWeb(t *testing.T) {
 				return
 			}
 			w.Write(a.Create(&opts))
-		case "/virtual-get":
-			var opts protocol.CredentialAssertion
-			if e := json.NewDecoder(r.Body).Decode(&opts); e != nil {
-				http.Error(w, e.Error(), 400)
-				return
-			}
-			w.Write(a.Get(&opts, nil))
 		case "/virtual-assert":
 			var p passkey.PaymentRequest
 			if e := json.NewDecoder(r.Body).Decode(&p); e != nil {

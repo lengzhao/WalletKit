@@ -9,8 +9,8 @@ replace github.com/lengzhao/WalletKit/chains/gochainkit => ../../chains/gochaink
 require (
 	github.com/go-webauthn/webauthn v0.18.2
 	github.com/lengzhao/GoChainKit v0.2.0
-	github.com/lengzhao/WalletKit v0.1.0
-	github.com/lengzhao/WalletKit/chains/gochainkit v0.0.0
+	github.com/lengzhao/WalletKit v0.2.0
+	github.com/lengzhao/WalletKit/chains/gochainkit v0.2.0
 	github.com/lengzhao/vm v0.3.0
 )
 

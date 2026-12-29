@@ -39,11 +39,12 @@ function action(id,fn){
     show('status','处理中…')
     document.querySelectorAll('input,textarea,select,button').forEach(x=>x.disabled=true)
     try{
-      if(!token && !['create','restore','receipt','lock'].includes(id))throw Error('请先解锁')
+      if(!token && !['create','restore','receipt','lock'].includes(id))throw Error('请先打开钱包')
       show('status',await fn() || '已完成')
     }catch(e){
       const errors={
         'invalid recipient':'请检查收款地址。',
+        'transfer SPC disabled on this shard':'此分片未开启 SPC 转账，请选择已启用的分片。',
         'contract SPC disabled on this shard':'当前分片未开启此操作，请检查开发网配置和钱包构建版本。',
         'unverified local raw deployment':'无法核实原包部署记录，请检查账户和部署回执。',
         'contract not found':'当前分片未找到该合约。',
@@ -75,21 +76,16 @@ if(saved)show('intro','欢迎回来')
 const unsupported='当前环境不支持安全支付确认（SPC），无法转账。'
 if(!globalThis.PaymentRequest)show('status',unsupported)
 for(const id of ['create','restore'])action(id,async()=>{
-  if(!navigator.credentials)throw Error('当前浏览器不支持 Passkey')
   let user
   if(id==='create'){
+    if(!navigator.credentials?.create||!globalThis.PaymentRequest)throw Error(unsupported)
     if(localStorage.getItem(storageKey))throw Error('已有钱包，请刷新')
     const r=await api('register')
     const c=await navigator.credentials.create(creationOptions(r.options))
     user=await api('registered',{id:r.id,credential:credentialJSON(c)})
     localStorage.setItem(storageKey,JSON.stringify(user.meta))
   }else{
-    const r=await api('login',{meta:JSON.parse(saved)})
-    const pk=r.options.publicKey
-    pk.challenge=b64u.dec(pk.challenge)
-    for(const c of pk.allowCredentials)c.id=b64u.dec(c.id)
-    const c=await navigator.credentials.get({publicKey:pk})
-    user=await api('unlock',{id:r.id,credential:credentialJSON(c)})
+    user=await api('open',{meta:JSON.parse(saved)})
   }
   token=user.token
   show('address',user.address)
@@ -99,7 +95,7 @@ for(const id of ['create','restore'])action(id,async()=>{
   const balance=await refresh().catch(()=>null)
   if(browser){renderLibrary();panel(balance==='0'?'fund':'send');setTimeout(handoff,0)}
   if(!globalThis.PaymentRequest)return unsupported
-  return balance===null?'钱包已解锁，余额暂不可用，请刷新余额。':'钱包已解锁'
+  return balance===null?'钱包已打开，余额暂不可用，请刷新余额。':'钱包已打开'
 })
 action('lock',()=>location.reload())
 action('refresh',async()=>{await refresh();return '余额已更新'})
@@ -115,7 +111,10 @@ function submitted(a,shard=1){
   show('result',JSON.stringify(a,null,2))
   return '网关状态 '+a.status+'，请稍后查回执和余额'
 }
-action('fund',async()=>submitted(await api('faucet')))
+action('fund',async()=>{
+  const shard=positive('payShard')
+  return submitted(await api('faucet',{shard}),shard)
+})
 action('receipt',()=>{
   const raw=$('receiptShard').value.trim()
   if(!/^[1-9]\d*$/.test(raw)||!Number.isSafeInteger(Number(raw)))throw Error('请输入有效的正整数片号')
@@ -127,6 +126,17 @@ function invalidate(){
   $('confirm').disabled=$('cancel').disabled=true
   show('summary','')
   if(old)return api('cancel',{id:old.id}).catch(()=>{})
+}
+$('payShard').oninput=()=>{
+  show('balance','—')
+  $('balance').title=''
+  show('network','请刷新当前分片余额')
+  const cancelled=invalidate()
+  if(browser){
+    stage()
+    $('historyLink').hidden=$('payShard').value!=='1'
+  }
+  return cancelled
 }
 $('to').oninput=$('amount').oninput=invalidate
 action('cancel',async()=>{await invalidate();return '已取消，未签名'})
@@ -152,7 +162,9 @@ action('prepare',async()=>{
   await invalidate()
   const to=$('to').value.trim(),raw=units($('amount').value),amount=coins(String(raw))
   if(!/^[a-f0-9]{64}$/.test(to))throw Error('收款地址应为 64 位小写十六进制字符')
-  const b=await api('prepare',{to,amount})
+  const shard=positive('payShard')
+  const b=await api('prepare',{to,amount,shard})
+  if(b.shard!==shard)throw Error('签名分片不一致')
   if(b.payment.payeeName!==to||b.payment.total.currency!=='GCK'||b.payment.total.value!==amount)throw Error('交易内容不一致')
   if(browser)$('reviewTitle').hidden=true
   pending=b
@@ -163,7 +175,7 @@ ${to}
 手续费　　${coins(b.fee)} GCK
 合计扣除　${coins(String(raw+BigInt(b.fee)))} GCK
 
-根片 1 · nonce ${b.nonce}
+执行片 ${shard} · nonce ${b.nonce}
 ${b.chain}`)
   return '请核对后点击 SPC 确认。若弹窗金额或费用显示不完整，请取消。'
 })
@@ -201,7 +213,7 @@ action('confirm',async()=>{
   let response, sent=false
   try{
     if(!globalThis.PaymentRequest)throw Error(unsupported)
-    if(draft!==undefined ? $('contract').value!==draft : $('to').value.trim()!==r.payeeName||coins(String(units($('amount').value)))!==r.total.value)throw Error('输入已改变')
+    if(draft!==undefined ? $('contract').value!==draft : positive('payShard')!==shard||$('to').value.trim()!==r.payeeName||coins(String(units($('amount').value)))!==r.total.value)throw Error('输入已改变')
     const data={credentialIds:r.credentialIds.map(b64u.dec),challenge:b64u.dec(r.challenge),rpId:r.rpId,instrument:r.instrument,timeout:r.timeout,payeeName:r.payeeName}
     const pr=new PaymentRequest([{supportedMethods:'secure-payment-confirmation',data}],{total:{label:'Total',amount:r.total}})
     if(pr.canMakePayment && !await pr.canMakePayment())throw Error(unsupported)
@@ -242,11 +254,13 @@ function stage(){
   }
 }
 async function refresh(){
-  const b=await api('balance')
+  const shard=positive('payShard')
+  const b=await api('balance',{shard})
+  if(positive('payShard')!==shard||b.shard!==shard)throw Error('余额分片不一致')
   const exact=coins(b.balance)+' GCK'
   show('balance',balanceText(b.balance))
   $('balance').title=exact
-  show('network','精确余额  '+exact+'\nShard 1 · nonce '+b.nonce+' · '+b.at)
+  show('network','精确余额  '+exact+'\n执行片 '+shard+' · nonce '+b.nonce+' · '+b.at)
   return b.balance
 }
 let snapshot, rawID=''
@@ -396,7 +410,7 @@ function handoff(){
   const raw=location.hash.match(/^#package\/1\/([a-f0-9]{64})\/([a-f0-9]{64})$/)
   if(!send&&!call&&!publish&&!deploy&&!raw)return
   if(!token){
-    show('hint',publish||deploy?'请先创建或解锁钱包，继续部署合约。首次使用请先领币。':'请先连接钱包，继续处理浏览器中的请求。')
+    show('hint',publish||deploy?'请先创建或打开钱包，继续部署合约。首次使用请先领币。':'请先连接钱包，继续处理浏览器中的请求。')
     return
   }
   history.replaceState(null,'','#wallet')
@@ -469,7 +483,7 @@ async function lookup(id,shard,auto=false){
     if(r.receipt){
       const a=r.receipt
       const local=r.localDeploy && a.status==='success' && /^contract_[0-9a-f]{64}$/.test(a.contract)
-      if(a.status==='success'&&/^contract_[0-9a-f]{64}$/.test(a.contract)){
+      if(!r.systemContract&&a.status==='success'&&/^contract_[0-9a-f]{64}$/.test(a.contract)){
         const target=a.contract.slice(9)
         $('receiptContract').hidden=false
         const raw=local?id.toLowerCase():''
@@ -477,7 +491,7 @@ async function lookup(id,shard,auto=false){
         renderLibrary({target,shard,raw})
         $('receiptContract').onclick=()=>openContract(shard,target,raw)
       }
-      const address=a.contract?'\n合约地址\n'+a.contract:''
+      const address=a.contract&&!r.systemContract?'\n合约地址\n'+a.contract:''
       show('result',(a.status==='success'?'执行成功':'执行状态 · '+a.status)+'\n手续费  '+coins(a.fee)+' GCK'+address)
       if(token)await refresh().catch(()=>show('balance','—'))
       return

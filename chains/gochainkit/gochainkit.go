@@ -2,10 +2,10 @@
 //
 // It reuses GoChainKit itself rather than re-implementing it: the transaction
 // type, canonical encoding, signing domain and transaction ID come from
-// GoChainKit's model/account, signatures are produced by GoChainKit's
+// GoChainKit's model/account. Signatures can be produced by WalletKit's
 // keystore signer and verified with the same ed25519/gck-domain-v1 verifier
 // the nodes use. This package lives in its own module so the WalletKit core
-// never depends on GoChainKit, and GoChainKit never imports WalletKit.
+// never depends on GoChainKit. Nodes import only the independent core packages.
 //
 // Every shard of a platform is an independent chain (account v1): one key
 // holds an independent account on each, and every transaction names its

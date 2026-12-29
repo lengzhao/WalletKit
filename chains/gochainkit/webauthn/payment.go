@@ -41,8 +41,16 @@ type Prepared struct {
 	Chain   string
 }
 
-// PrepareRootTransfer checks the single-shard platform, payment display and available funds.
+// PrepareRootTransfer prepares a local transfer on the root shard.
 func PrepareRootTransfer(ctx context.Context, gw *gateway.Gateway, pub []byte, recipient, value string) (Prepared, error) {
+	return PrepareTransfer(ctx, gw, 1, pub, recipient, value)
+}
+
+// PrepareTransfer uses only the executing shard for fees, nonce, balance and chain binding.
+func PrepareTransfer(ctx context.Context, gw *gateway.Gateway, shard uint64, pub []byte, recipient, value string) (Prepared, error) {
+	if shard == 0 {
+		return Prepared{}, errors.New("missing transfer shard")
+	}
 	addr, e := wallet.SPCAddress(pub)
 	if e != nil {
 		return Prepared{}, e
@@ -55,14 +63,11 @@ func PrepareRootTransfer(ctx context.Context, gw *gateway.Gateway, pub []byte, r
 	if e != nil || amount.IsZero() {
 		return Prepared{}, errors.New("invalid amount")
 	}
-	platform, e := gw.Platform(ctx)
+	platform, e := gw.SigningPlatform(ctx, shard)
 	if e != nil {
 		return Prepared{}, e
 	}
-	if platform.ShardCount != 1 || platform.ChainID(1) == "" {
-		return Prepared{}, errors.New("expected a single root shard")
-	}
-	state, e := gw.Account(ctx, 1, addr)
+	state, e := gw.Account(ctx, shard, addr)
 	if e != nil {
 		return Prepared{}, e
 	}
@@ -70,7 +75,7 @@ func PrepareRootTransfer(ctx context.Context, gw *gateway.Gateway, pub []byte, r
 		return Prepared{}, errors.New("nonce exhausted")
 	}
 	nonce := state.Nonce + 1
-	pay, e := wallet.PrepareSPC(platform, 1, nonce, pub, to, amount)
+	pay, e := wallet.PrepareSPC(platform, shard, nonce, pub, to, amount)
 	if e != nil {
 		return Prepared{}, e
 	}
@@ -82,7 +87,7 @@ func PrepareRootTransfer(ctx context.Context, gw *gateway.Gateway, pub []byte, r
 		return Prepared{}, errors.New("insufficient balance including fee")
 	}
 
-	return Prepared{Payment: pay, Nonce: nonce, Chain: fmt.Sprintf("%x", platform.ChainID(1))}, nil
+	return Prepared{Payment: pay, Nonce: nonce, Chain: fmt.Sprintf("%x", platform.ChainID(shard))}, nil
 }
 func stringID(b []byte) string { return base64.RawURLEncoding.EncodeToString(b) }
 

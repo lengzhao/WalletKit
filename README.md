@@ -2,6 +2,8 @@
 
 可扩展的 Go 钱包签名库。应用提供可信账户、链适配器和签名器，WalletKit 负责准备签名数据、请求签名并在返回前本地验签。核心包仅依赖 Go 标准库。
 
+签名与密钥管理见 [架构与迁移说明](docs/architecture.md)。设备支付可使用 [原生 SPC 钱包](examples/gck/)，首次创建一个支付凭据，后续签名直接调用 SPC，无需额外 Passkey 登录。
+
 ## 运行离线示例
 
 使用 Go 1.26.1+，完整测试另需 Node 22+，在仓库根目录执行
@@ -39,7 +41,7 @@ proof, err := walletkit.Sign(ctx, adapter, account, tx, signer)
 | 核心签名、内存 Ed25519 | 主线 | 离线示例与 [适配器契约测试](wallettest/adapter.go) |
 | [GoChainKit](docs/gochainkit.md) 交易与加密密钥库 | 主线 | 离线验签、本地双片节点提交与回执。跨片仅核对源片 |
 | [Passkey 授权与 SPC](docs/spc.md) | 主线 | 模拟认证器和浏览器演练。真机显示限制见兼容表 |
-| [GCK 原生 WebAuthn 支付](examples/gck/) | 主线 | 虚拟认证器签名与本地验签，真实结算需另启测试网 |
+| [GCK 原生 SPC 支付](examples/gck/) | 主线 | 虚拟认证器签名与本地验签，真实结算需另启测试网 |
 | EVM、Solana、Bitcoin | 独立开发分支 | 不在主线测试范围 |
 
 [模块边界与 API 迁移](docs/architecture.md) · [开发路线](docs/roadmap.md)
@@ -54,4 +56,4 @@ proof, err := walletkit.Sign(ctx, adapter, account, tx, signer)
 
 ## 本地根片测试网
 
-使用同一网关运行 [WebAuthn/SPC 钱包与水龙头](examples/gck/) 和 [MetaMask Flask Snap](examples/snap/)。仅使用本地测试币。
+使用同一网关运行 [原生 SPC 钱包与水龙头](examples/gck/) 和 [MetaMask Flask Snap](examples/snap/)。仅使用本地测试币。

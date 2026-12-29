@@ -9,7 +9,7 @@
 | 交易类型与规范编码 | GoChainKit `model/account.Transaction`（`SigningPayload`，`wirecodec.Marshal`） |
 | 签名域 | `account.Domain(ShardChainID)` = `{Chain, "account/tx", "1"}` |
 | 交易 ID | `account.Wrap(tx, chain)`：`sha256("gochainkit/account/tx/v1\0" ‖ chain ‖ CBOR)` |
-| 密钥与签名 | GoChainKit `keystore`（加密文件 / 内存）+ `keystore/signer`，私钥不出 GoChainKit 签名器 |
+| 密钥与签名 | WalletKit `keystore`（加密文件 / 内存）和 `keystore/signer`，兼容旧 GoChainKit 密钥文件 |
 | 本地验签 | `keystore/ed25519.Verifier`，与节点同一实现 |
 | 回执格式 | `client/account.DecodeReceipt`、`account.ReceiptMessages` |
 
@@ -20,7 +20,7 @@ WalletKit 核心  ◀──  chains/gochainkit（独立 go.mod） ──▶  GoC
 ```
 
 - WalletKit 根模块不依赖 GoChainKit：`go list -m all` 在根目录不含 GoChainKit。
-- GoChainKit 不导入 WalletKit。
+- 迁移后的 GoChainKit 仅依赖 WalletKit 根模块的通用能力。链适配模块依赖两者，链节点不依赖适配模块。
 - 只有需要 GoChainKit 的应用才引入此模块。模块内 `replace github.com/lengzhao/WalletKit => ../..` 只在本仓库开发时生效；外部使用时按 `require` 的版本解析。
 
 ## 用法
@@ -29,9 +29,10 @@ WalletKit 核心  ◀──  chains/gochainkit（独立 go.mod） ──▶  GoC
 // gateway 和 gckks 分别导入 chains/gochainkit/gateway 和 chains/gochainkit/keystore
 gw := &gateway.Gateway{Base: "http://127.0.0.1:47999"}
 p, _ := gw.Platform(ctx)                       // 各片 ShardChainID 与费表
-ks, _ := kssigner.New(kssigner.Config{KeyID: "account-000"}, kssigner.Deps{Store: encryptedStore})
-acct, _ := gckks.Account(ctx, p, ks)           // 同一地址在每条链上各有独立账户
-signer := gckks.Signer{S: ks}
+// kssigner 来自 WalletKit/keystore/signer，core.ID 来自 GoChainKit/core
+ks, _ := kssigner.New[core.ID](kssigner.Config{KeyID: "account-000"}, kssigner.Deps{Store: encryptedStore})
+signer := gckks.FromProvider(ks)
+acct, _ := signer.Owner(ctx, p)               // 同一地址在每条链上各有独立账户
 
 tx := gochainkit.Tx{Kind: gochainkit.KindTransfer, Shard: account.ShardID(1), Nonce: n + 1, To: to, Amount: 100}
 tx.Fee, _ = p.Quote(tx)                         // 按执行链报价

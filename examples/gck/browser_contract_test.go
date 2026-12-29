@@ -57,7 +57,7 @@ globalThis.setTimeout=fn=>queueMicrotask(fn)
 let release, started
 const inFlight=new Promise(resolve=>started=resolve)
 globalThis.fetch=async (path,opts)=>{
- if(path==="/balance")return Response.json({balance:"1"})
+ if(path==="/balance")return Response.json({shard:1,balance:"1"})
  const q=JSON.parse(opts.body)
  seen.push([q.id,q.shard])
  if(seen.length===1){
@@ -136,7 +136,7 @@ token="test"
 const id="ab".repeat(32), target="cd".repeat(32)
 const calls=[]
 globalThis.fetch=async(path,opts)=>{
- if(path==="/balance")return Response.json({balance:"1"})
+ if(path==="/balance")return Response.json({shard:1,balance:"1"})
  if(path==="/receipt")return Response.json({localDeploy:true,receipt:{status:"success",fee:"1",contract:"contract_"+target}})
  if(path==="/inspect"){
    if(JSON.parse(opts.body).contract.RawDeployID!==id)throw Error("wrong deployment")
@@ -269,7 +269,7 @@ $("entry").hidden=true
 $("home").hidden=false
 panel("tx")
 const addr="contract_"+"ef".repeat(32)
-globalThis.fetch=async path=>Response.json(path==="/balance"?{balance:"9999999999999999998395",nonce:1,at:"ff".repeat(32)}:{receipt:{status:"success",fee:"1605",contract:addr}})
+globalThis.fetch=async path=>Response.json(path==="/balance"?{shard:1,balance:"9999999999999999998395",nonce:1,at:"ff".repeat(32)}:{receipt:{status:"success",fee:"1605",contract:addr}})
 $("tx").value="ab".repeat(32)
 await $("receipt").onclick()
 for(const width of [960,700,320]){
@@ -278,5 +278,28 @@ for(const width of [960,700,320]){
  if(box.top<=$("receipt").getBoundingClientRect().bottom||box.bottom>=$("receiptContract").getBoundingClientRect().top||$("result").scrollWidth>$("result").clientWidth)throw Error("overlap")
 }
 if($("balance").textContent==="10000.00"&&$("result").textContent.includes("0.000000000000001605 GCK")&&$("result").textContent.includes(addr))document.title="PASS receipt layout"
+`)
+}
+
+func TestChromeTransferShardEdit(t *testing.T) {
+	runChromePage(t, "PASS transfer shard edit", `
+token='test'
+const calls=[]
+globalThis.fetch=async (path,opts)=>{
+ const q=JSON.parse(opts.body)
+ calls.push(path)
+ if(path==='/cancel')return Response.json({})
+ if(q.shard!==2)throw Error('wrong shard')
+ return Response.json({shard:2,id:'pay/test',payment:{payeeName:q.to,total:{currency:'GCK',value:q.amount}},chain:'ab',nonce:'1',fee:'2'})
+}
+$('to').value='ab'.repeat(32)
+$('amount').value='1'
+$('payShard').value='2'
+await $('prepare').onclick()
+if(!$('summary').textContent.includes('执行片 2')||$('review').hidden)throw Error('preview')
+$('payShard').value='1'
+await $('payShard').oninput()
+if($('review').hidden&&!$('edit').hidden&&$('confirm').disabled&&calls.join()==='/prepare,/cancel')
+ document.title='PASS transfer shard edit'
 `)
 }

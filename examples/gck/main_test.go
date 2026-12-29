@@ -83,15 +83,11 @@ func TestFlow(t *testing.T) {
 		t.Fatal("wrong native address")
 	}
 	s = newServer()
-	reject("login", request{})
-	login := func() object { return call("login", request{Meta: m}).(object) }
-	l := login()
-	wrong := virtualauthn.New("localhost", origin)
-	reject("unlock", request{ID: l["id"].(string), Credential: wrong.Get(l["options"].(*protocol.CredentialAssertion), key)})
-	l = login()
-	unlock := request{ID: l["id"].(string), Credential: a.Get(l["options"].(*protocol.CredentialAssertion), key)}
-	restored := call("unlock", unlock).(object)
-	reject("unlock", unlock)
+	reject("login", request{Meta: m})
+	reject("unlock", request{Meta: m})
+	reject("open", request{})
+	reject("open", request{Meta: metadata{Handle: m.Handle, ID: m.ID, COSE: []byte("bad")}})
+	restored := call("open", request{Meta: m}).(object)
 	if restored["address"] != first["address"] {
 		t.Fatal("address changed")
 	}
@@ -199,13 +195,13 @@ func TestNativePayment(t *testing.T) {
 
 func TestFaucetGCK(t *testing.T) {
 	script := t.TempDir() + "/cli.sh"
-	if err := os.WriteFile(script, []byte(`[[ "$*" == "wallet transfer --key account-000 --shard 1 --to recipient --amount-gck 10000" ]] || exit 1
+	if err := os.WriteFile(script, []byte(`[[ "$*" == "wallet transfer --key account-000 --shard 2 --to recipient --amount-gck 10000" ]] || exit 1
 echo '{"admission":{"id":"accepted"}}'
 `), 0600); err != nil {
 		t.Fatal(err)
 	}
 	t.Setenv("GCK_SCRIPT", script)
-	if _, err := newServer().fund(t.Context(), "recipient"); err != nil {
+	if _, err := newServer().fund(t.Context(), "recipient", 2); err != nil {
 		t.Fatal(err)
 	}
 }
