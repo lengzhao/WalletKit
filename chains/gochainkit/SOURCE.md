@@ -1,6 +1,6 @@
 # 源码合约钱包
 
-使用 GoChainKit v0.2.0 和 VM v0.3.0。在 WalletKit 根目录执行下列命令。开发网配置见 [GoChainKit 启动文档](https://github.com/lengzhao/GoChainKit/blob/v0.2.0/docs/source-shardnet.md)。
+使用 GoChainKit v0.3.0 和 VM v0.3.0。在 WalletKit 根目录执行下列命令。开发网配置见 [GoChainKit 启动文档](https://github.com/lengzhao/GoChainKit/blob/v0.3.0/docs/source-shardnet.md)。
 
     scripts/check.sh
     (cd chains/gochainkit && go test -v -count=1 -run TestSourceCLI)
@@ -24,12 +24,12 @@ Tx 为钱包意图，Transaction() 返回链原生交易。签名域为 account/
         gckks.Signer{S: signer}, terminal.TerminalPrompt(os.Stdin, os.Stdout))
     if err != nil { return err }
 
-仅成功后提交 signed。终端输入本次随机码批准，其他输入取消。自定义 ContractPrompt 必须完整展示传入文本，每次取得明确批准才返回 nil。串行处理编辑和签名，内容变化后重新发起。通用 Sign、SPC 和仅有浏览器凭据的账户不支持合约签名。网关超时先按 signed.ID 查证。
+仅成功后提交 signed。终端输入本次随机码批准，其他输入取消。自定义 ContractPrompt 必须完整展示传入文本，每次取得明确批准才返回 nil。串行处理编辑和签名，内容变化后重新发起。本节的通用 Sign 和转账授权接口不处理合约签名。设备凭据直接签署合约交易的流程见 [GCK 原生 SPC](../../examples/gck/README.md#原生-spc-合约开发网)。网关超时先按 signed.ID 查证。
 
 ## 链适配与网关兼容性
 
 Gateway 复用 GoChainKit 的 client/gateway、client/account 和 client/httpapi。按分片查询账户和回执时，网关及代理须保留与请求一致的 X-Shard 响应头。Wait 同时核对交易 ID、区块 ID 和块内索引。调用方可用 errors.As 取得 *APIError，按状态和错误码处理，避免依赖错误文案。
 
-签名交易指定分片时通过 wallet/account 解码并校验分片。转账、发布和写调用分别在 transfer.go、publish.go 和 write.go 中实现构造与回执检查。增加交易类型时，在 Tx.operation 中选择实现，并按需提供合约确认或支付确认能力。SPC 支付确认仅用于转账。
+签名交易指定分片时通过 wallet/account 解码并校验分片。转账、发布和写调用分别在 transfer.go、publish.go 和 write.go 中实现构造与回执检查。增加交易类型时，在 Tx.operation 中选择实现，并按需提供合约确认或支付确认能力。此处的转账确认与原生 SPC 合约签名使用不同的授权流程。
 
 集成脚本在依赖位于 Go 模块缓存时用临时副本运行测试。联调本地链代码时，可将本模块和 GoChainKit 加入同一 go.work，设置 GOWORK 为该文件的绝对路径，再运行 integration.sh。

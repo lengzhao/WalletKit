@@ -1,5 +1,3 @@
-//go:build spccontracts
-
 package main
 
 import (

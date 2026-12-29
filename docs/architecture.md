@@ -34,7 +34,7 @@ WalletKit 根模块独立于链。GoChainKit 使用根模块提供的签名能�
 - `spc.Prepare` 冻结交易。浏览器异步确认使用 Payment.Finish，外部设备可实现 Device.Confirm 并通过 Payment.Sign 调用。链适配器负责根据冻结交易验证断言并封装证明，设备取消后立即停止，不切换凭据。
 - 本地 GCK 示例通过 `chains/gochainkit/webauthn.BeginRegistration` 创建唯一的 SPC 支付凭据。已有 gck.native.v1 公开记录直接打开。支付授权始终由设备生成，普通登录或本地密钥均不能代签。
 
-在仓库根目录执行 `bash scripts/check.sh` 检查各独立模块。双仓联合验证使用同级 GoChainKit 和 `bash scripts/gck-spc.sh test`。旧链签名与新签名器的互操作用例见 `chains/gochainkit/provider_test.go`。
+在仓库根目录执行 `bash scripts/check.sh` 检查各独立模块。`bash scripts/gck-spc.sh test` 使用 GoChainKit v0.3.0 正式依赖验证原生转账和合约签名。旧链签名与新签名器的互操作用例见 `chains/gochainkit/provider_test.go`。
 
 ## GoChainKit 模块与迁移
 

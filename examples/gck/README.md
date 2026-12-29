@@ -1,6 +1,6 @@
 # GCK Explorer 与原生 SPC 测试钱包
 
-使用配套的 GoChainKit 开发网版本，凭据解析与原生交易准备见 [webauthn](../../chains/gochainkit/webauthn/payment.go)。仅供隔离的本地测试网使用。由 Atlas 启动独立环境后，从 http://localhost:18725 打开。服务监听 127.0.0.1:18725，网关固定为 http://127.0.0.1:31900。单独运行钱包服务时，在同一网络命名空间内执行
+默认构建使用 GoChainKit v0.3.0，凭据解析与原生交易准备见 [webauthn](../../chains/gochainkit/webauthn/payment.go)。仅供隔离的本地测试网使用。启动独立测试网后，从 http://localhost:18725 打开。服务监听 127.0.0.1:18725，网关固定为 http://127.0.0.1:31900。单独运行钱包服务时，在同一网络命名空间内执行
 
 ```sh
 GCK_SCRIPT=/native/scripts/gck-local.sh scripts/gck-spc.sh run
@@ -20,7 +20,7 @@ GCK_EXPLORER 指定只读 Explorer 服务的内部地址，默认 http://127.0.0
 
 ## 双分片本片转账
 
-单仓固定版本仅支持根片转账。子片需要通过 scripts/gck-spc.sh 配套构建。初始化隔离网络时追加 `--shards 2 --spc-transfer-shard 2`，并为两片的水龙头账户分别配置充足余额。该开关独立于合约签名。现有单片网络不能原地启用。选择余额区的分片并刷新，领币、转账和回执查询使用对应的分片。切片会取消未签署的预览。子片支付弹窗应显示 GCK S2 和费用。每笔转账的收付款账户位于同一片。
+默认构建支持根片和已启用 SPC 的子片。初始化隔离网络时追加 `--shards 2 --spc-transfer-shard 2`，并为两片的水龙头账户分别配置充足余额。该开关独立于合约签名。现有单片网络不能原地启用。选择余额区的分片并刷新，领币、转账和回执查询使用对应的分片。切片会取消未签署的预览。子片支付弹窗应显示 GCK S2 和费用。每笔转账的收付款账户位于同一片。
 
 双片自动化演练使用 Node 22 虚拟认证器和真实本地节点。网络使用 `--fee 1:1 --fee 2:2`，各片水龙头至少准备 10,001 GCK。将 GCK_SCRIPT 指向该网络的命令包装脚本，在 WalletKit 根目录运行以下命令。测试会在每片各领币一次，等待水龙头冷却，并核对取消、转账、精确余额和回执。
 
@@ -28,7 +28,7 @@ GCK_EXPLORER 指定只读 Explorer 服务的内部地址，默认 http://127.0.0
 
 ## 原生 SPC 合约开发网
 
-单仓构建使用配套的 GoChainKit 开发网版本，仅支持原生转账。开发网合约需要配套构建，使用同级 GoChainKit 中含有 `--spc-contract-shard` 的版本。也可通过 `GOCHAINKIT_SRC` 指定目录。以下命令从 WalletKit 根目录运行，脚本使用临时 Go 工作区，不修改 go.mod。
+默认构建包含原生 SPC 合约签名。在 `examples/gck` 目录执行 `go build .` 或 `go test ./...` 即可，无需同级 GoChainKit 源码、Go 工作区或额外构建标签。运行时仍需目标片启用合约 SPC，并通过 `GCK_DEV_SPC` 指定允许的分片和操作。也可在 WalletKit 根目录使用以下命令。
 
 ```sh
 scripts/gck-spc.sh test

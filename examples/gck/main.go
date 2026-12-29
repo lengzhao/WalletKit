@@ -156,7 +156,7 @@ func (s *server) call(ctx context.Context, op string, q request) (any, error) {
 		if e != nil {
 			return nil, e
 		}
-		admission, e := submit(ctx, s.gw, tx)
+		admission, e := s.gw.SubmitWithLookup(ctx, tx)
 		if e != nil {
 			return nil, fmt.Errorf("check %s before retry: %w", tx.ID, e)
 		}

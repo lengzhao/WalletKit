@@ -45,7 +45,7 @@ function action(id,fn){
       const errors={
         'invalid recipient':'请检查收款地址。',
         'transfer SPC disabled on this shard':'此分片未开启 SPC 转账，请选择已启用的分片。',
-        'contract SPC disabled on this shard':'当前分片未开启此操作，请检查开发网配置和钱包构建版本。',
+        'contract SPC disabled on this shard':'当前分片未开启此操作，请检查开发网配置和钱包操作白名单。',
         'unverified local raw deployment':'无法核实原包部署记录，请检查账户和部署回执。',
         'contract not found':'当前分片未找到该合约。',
         'insufficient balance including fee':'余额不足，请预留手续费或先领取测试币。',

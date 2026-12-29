@@ -38,7 +38,7 @@ type contractInput struct {
 }
 
 func enabled(shard uint64, op string) bool {
-	if !contractSupport || shard == 0 || (op != "CALL" && op != "DEPLOY" && op != "PUBLISH") {
+	if shard == 0 || (op != "CALL" && op != "DEPLOY" && op != "PUBLISH") {
 		return false
 	}
 	for _, key := range strings.Split(os.Getenv("GCK_DEV_SPC"), ",") {
@@ -157,11 +157,12 @@ func quoteContract(p *query.Platform, tx account.Transaction, c *kit.Contract) (
 	return quoteSnapshot(p, tx, c, nil)
 }
 func quoteSnapshot(p *query.Platform, tx account.Transaction, c *kit.Contract, raw *rawSnapshot) (wallet.SPCPayment, string, error) {
-	pay, final, e := prepareContract(p, tx)
+	pay, e := wallet.PrepareSPCTransaction(p, tx)
 	if e != nil {
 		return wallet.SPCPayment{}, "", e
 	}
 
+	final := pay.Transaction()
 	var review string
 	if raw != nil {
 		if c != nil {

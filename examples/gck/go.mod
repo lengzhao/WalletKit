@@ -2,13 +2,9 @@ module github.com/lengzhao/WalletKit/examples/gck
 
 go 1.26.1
 
-replace github.com/lengzhao/WalletKit => ../..
-
-replace github.com/lengzhao/WalletKit/chains/gochainkit => ../../chains/gochainkit
-
 require (
 	github.com/go-webauthn/webauthn v0.18.2
-	github.com/lengzhao/GoChainKit v0.2.0
+	github.com/lengzhao/GoChainKit v0.3.0
 	github.com/lengzhao/WalletKit v0.2.0
 	github.com/lengzhao/WalletKit/chains/gochainkit v0.2.0
 	github.com/lengzhao/vm v0.3.0
