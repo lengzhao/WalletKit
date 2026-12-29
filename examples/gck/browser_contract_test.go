@@ -21,7 +21,12 @@ $('home').hidden=false
 const calls=[]
 let shows=0
 const value="1.000000000000000001"
-const payeeName="CALL deadbeef Write "+"ab".repeat(32)
+const payeeName="Write@"+"ab".repeat(32)
+const input={Op:"CALL",Method:"Write",Target:"ab".repeat(32)}
+for(const bad of ["CALL deadbeef Write "+input.Target,"Other@"+input.Target,"Write@"+"ac".repeat(32)]){
+ if(matchesContractPayee(input,bad,bad))throw Error("wrong call accepted")
+}
+if(matchesContractPayee({Op:"DEPLOY"},"Deploy "+input.Target,"Args SHA256 "+"cd".repeat(32)))throw Error("wrong digest accepted")
 const review=payeeName+"\nMax debit "+value+" GCK\nParameters [42]"
 globalThis.fetch=async path=>{
  calls.push(path)
@@ -30,7 +35,7 @@ globalThis.fetch=async path=>{
 globalThis.PaymentRequest=class{
  async show(){shows++;throw new DOMException("cancel","AbortError")}
 }
-$('contract').value=JSON.stringify({Op:"CALL",Shard:1,Gas:123})
+$('contract').value=JSON.stringify({Op:"CALL",Shard:1,Gas:123,Method:"Write",Target:"ab".repeat(32)})
 await $('previewContract').onclick()
 if($('summary').textContent!==review)throw Error("review")
 await $('confirm').onclick()
@@ -146,7 +151,7 @@ globalThis.fetch=async(path,opts)=>{
  if(path==="/cancel")return Response.json({})
  const q=JSON.parse(opts.body).contract
  if(q.RawDeployID!==id||q.Target!==target||q.Shard!==1||q.Method!=="Relay")throw Error("selection")
- const payeeName="CALL deadbeef Relay "+target
+ const payeeName="Relay@"+target
  return Response.json({id:"test",review:payeeName+"\nMax debit 1 GCK\nDeploy "+id,payment:{payeeName,total:{currency:"GCK",value:"1"}}})
 }
 await lookup(id,1)
@@ -181,8 +186,8 @@ globalThis.fetch=async(path,opts)=>{
  if(q.Op==="CALL"&&(q.Params[0]!=="18446744073709551615"||q.ABIHash!=="abc"))throw Error("lost input")
  if(q.Op==="DEPLOY"&&q.Code!=="00ff")throw Error("package")
  if(q.Op==="PUBLISH"&&q.Source!=="package contract")throw Error("source")
- const payeeName=q.Op+" deadbeef "+addr
- return Response.json({id:"id",review:payeeName+"\nMax debit 1 GCK\n",payment:{payeeName,total:{currency:"GCK",value:"1"}}})
+ const payeeName=q.Op==="CALL"?"Write@"+addr:(q.Op==="DEPLOY"?"Deploy ":"Publish ")+addr
+ return Response.json({id:"id",review:payeeName+"\nMax debit 1 GCK\nArgs SHA256 "+addr+"\n",payment:{payeeName,total:{currency:"GCK",value:"1"}}})
 }
 history.replaceState(null,"","#send/"+addr)
 handoff()
@@ -204,7 +209,7 @@ for(const op of ["CALL","PUBLISH","DEPLOY"]){
   $("codeFile").files=files.files
  }
  await $("runMethod").onclick()
- if($("review").hidden||!$("summary").textContent.startsWith(op))throw Error("review")
+ if($("review").hidden||!$("summary").textContent.startsWith({CALL:"Write@",DEPLOY:"Deploy ",PUBLISH:"Publish "}[op]))throw Error("review")
  await $("cancel").onclick()
  if($("workspace").hidden)throw Error("back")
 }

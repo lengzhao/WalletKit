@@ -52,7 +52,7 @@ GCK_DEV_SPC=1/PUBLISH,1/DEPLOY,1/CALL scripts/gck-spc.sh run
 
 源码合约须等 Active 后才能调用。原包合约可从成功部署回执点击「调用已部署的合约」，按表单填写方法、参数和 Gas。高级模式则需填写 RawDeployID。服务只缓存当前进程最近 8 笔已提交的部署候选。每次核对钱包、分片、原交易、区块位置、成功回执、压缩包和 ABI。缓存缺失时停止。未提供 RawDeployID 时只走源码路径。
 
-确认前核对网络、片、账户、操作、目标、方法、参数、Gas、核对码及扣款上限。原生 GCK 上限为 Allowance + MaxFee，不含代币、NFT 和长期授权的影响。编辑后须重新预览。提交超时按原片及交易 ID 查询，不自动重发。
+合约 SPC v3 的设备弹窗显示 `方法名@完整地址`，发布和部署分别显示 `Publish`、`Deploy` 加参数包 SHA-256 摘要。请使用启用了合约 SPC v3 的开发网。确认前核对网络、片、账户、操作、目标、方法、参数、Gas 及扣款上限。原生 GCK 上限为 Allowance + MaxFee，不含代币、NFT 和长期授权的影响。编辑后须重新预览。提交超时按原片及交易 ID 查询，不自动重发。
 
 可选测试环境变量 `GCK_TEST_CHROME` 指向 Chrome 可执行文件，用隔离配置模拟确认与取消。设置 `GCK_DEPLOY_FIXTURE` 可运行原包 Relay 样本回归，样本为 1315351 字节，SHA256 为 `221ff29bc52076a8ff790b3e614ba359cffe3037313bf5d2dfbdd445041528fa`。这些测试不代表物理认证器或真实资产验证。
 

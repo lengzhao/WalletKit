@@ -181,6 +181,16 @@ ${b.chain}`)
 })
 $('contract').oninput=invalidate
 action('previewContract',previewContract)
+function matchesContractPayee(input,payee,review){
+  if(input.Op==='CALL'){
+    return /^[A-Z][A-Za-z]{0,15}$/.test(input.Method)&&
+      /^[0-9a-fA-F]{64}$/.test(input.Target)&&
+      payee===input.Method+'@'+input.Target.toLowerCase()
+  }
+  const label=input.Op==='PUBLISH'?'Publish':input.Op==='DEPLOY'?'Deploy':null
+  const digest=review.match(/^Args SHA256 ([a-f0-9]{64})$/m)?.[1]
+  return !!label&&!!digest&&payee===label+' '+digest
+}
 async function previewContract(){
   await invalidate()
   const draft=$('contract').value
@@ -194,7 +204,7 @@ async function previewContract(){
   const r=b.payment
   try{
     if(!b.review || !b.review.startsWith(r.payeeName+'\n') ||
-      !r.payeeName.startsWith(input.Op+' ') || r.total.currency!=='GCK' ||
+      !matchesContractPayee(input,r.payeeName,b.review) || r.total.currency!=='GCK' ||
       coins(String(units(r.total.value)))!==r.total.value ||
       !b.review.includes('\nMax debit '+r.total.value+' GCK\n'))throw Error('合约金额或展示不一致')
   }catch(e){await api('cancel',{id:b.id});throw e}
@@ -205,7 +215,7 @@ async function previewContract(){
   }
   pending={...b,draft,shard:input.Shard}
   show('summary',b.review)
-  return '请核对全部参数、核对码及扣款上限。显示不完整请取消。'
+  return '请核对目标、全部参数及扣款上限。显示不完整请取消。'
 }
 action('confirm',async()=>{
   const {id,payment:r,draft,shard=1}=pending
