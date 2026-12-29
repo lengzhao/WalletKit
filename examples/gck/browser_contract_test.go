@@ -113,7 +113,7 @@ func runChromeRoute(t *testing.T, title, script, route string) {
 			return
 		}
 		if strings.HasPrefix(r.URL.Path, "/explorer/") {
-			fmt.Fprintf(w, `<header>old</header><h1>%s</h1><form action="/search"><input name="q" value="42"></form><a href="/block/%064d">block</a><a href="http://localhost:18725/#send/%064d">send</a><form method="post" action="/contracts?at=1"><input name="method" value="Read"></form><output>%s</output><details><summary>指南</summary><ol><li>计数器</li></ol></details><a href="http://localhost:18725/#publish/example">部署</a><a href="/contracts">返回</a>`, r.URL.RequestURI(), 1, 2, r.PostFormValue("method"))
+			fmt.Fprintf(w, `<header>old</header><h1>%s</h1><form action="/search"><input name="q" value="42"></form><a href="/block/%064d">block</a><a href="http://localhost:18725/#send/%064d">send</a><form method="post" action="/contracts?at=1"><input name="method" value="Read"></form><output>%s</output><details><summary>指南</summary><ol><li>计数器</li></ol></details><a href="http://localhost:18725/#publish/example">部署</a><a href="/contracts">返回</a><a href="/?shard=1">切换到分片 1</a>`, r.URL.RequestURI(), 1, 2, r.PostFormValue("method"))
 			return
 		}
 		if r.URL.Path == "/app.mjs" {
@@ -307,4 +307,38 @@ await $('payShard').oninput()
 if($('review').hidden&&!$('edit').hidden&&$('confirm').disabled&&calls.join()==='/prepare,/cancel')
  document.title='PASS transfer shard edit'
 `)
+}
+
+func TestChromeExplorerShardSwitch(t *testing.T) {
+	runChromeRoute(t, "PASS switch", `
+const root=$("chain").shadowRoot
+const waitFor=async check=>{for(let i=0;i<100;i++){if(check())return;await new Promise(r=>setTimeout(r,10))}throw Error("timeout")}
+await waitFor(()=>root.querySelector("h1"))
+if($("payShard").value!=="2"||$("contractsNav").hash!=="#explorer/contracts?shard=2")throw Error("deep link")
+token="test"
+const id="dc".repeat(32)
+$("address").textContent=id
+$("tx").value=id
+let balanceDone,receiptDone
+const original=globalThis.fetch
+globalThis.fetch=(url,opts)=>{
+ if(url==="/balance")return new Promise(resolve=>balanceDone=resolve)
+ if(url==="/receipt")return new Promise(resolve=>receiptDone=resolve)
+ return original(url,opts)
+}
+const oldBalance=refresh(),oldReceipt=lookup(id,2)
+if($("detailLink").hash!=="#explorer/tx/"+id+"?shard=2"||$("detailLink").hidden)throw Error("receipt link")
+root.querySelector('a[href="#explorer/?shard=1"]').click()
+await waitFor(()=>$("payShard").value==="1")
+if($("tx").value||!$("detailLink").hidden||$("receiptShard").value!=="1")throw Error("stale receipt")
+location.hash="#send/"+id+"?shard=2"
+await waitFor(()=>$("to").value===id)
+balanceDone(Response.json({balance:"999",shard:2}))
+receiptDone(Response.json({receipt:{status:"success",fee:"1"}}))
+await Promise.all([oldBalance,oldReceipt])
+if($("result").textContent||$("balance").textContent!=="—"||$("amount").value||$("historyLink").hash!=="#explorer/address/"+id+"?shard=2")throw Error("stale response")
+location.hash="#publish/source?shard=2"
+await waitFor(()=>$("mode").value==="PUBLISH"&&location.hash==="#wallet?shard=2")
+if($("shard").value==="2"&&$("payShard").value==="2")document.title="PASS switch"
+`, "/#explorer/?shard=2")
 }

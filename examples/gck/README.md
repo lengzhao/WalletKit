@@ -1,6 +1,6 @@
 # GCK Explorer 与原生 SPC 测试钱包
 
-默认构建使用 GoChainKit v0.3.0，凭据解析与原生交易准备见 [webauthn](../../chains/gochainkit/webauthn/payment.go)。仅供隔离的本地测试网使用。启动独立测试网后，从 http://localhost:18725 打开。服务监听 127.0.0.1:18725，网关固定为 http://127.0.0.1:31900。单独运行钱包服务时，在同一网络命名空间内执行
+默认构建使用 GoChainKit v0.3.1，凭据解析与原生交易准备见 [webauthn](../../chains/gochainkit/webauthn/payment.go)。仅供隔离的本地测试网使用。启动独立测试网后，从 http://localhost:18725 打开。服务监听 127.0.0.1:18725，网关固定为 http://127.0.0.1:31900。单独运行钱包服务时，在同一网络命名空间内执行
 
 ```sh
 GCK_SCRIPT=/native/scripts/gck-local.sh scripts/gck-spc.sh run
@@ -14,7 +14,7 @@ GCK_SCRIPT=/native/scripts/gck-local.sh scripts/gck-spc.sh run
 
 离线执行 go test -count=1 -v . 和 go vet ./...。TestWeb 使用 Node 22、临时回环端口、模拟 DOM 和虚拟认证器。显式设置 GCK_LIVE=1 运行 TestFlow 或 GCK_WEB=1 运行 TestWeb 会使用真实网关和水龙头，需串行并遵守限流。真机 SPC 需另验。
 
-统一入口 http://localhost:18725/ 默认打开链上概览。「合约」和「钱包」分别对应 #explorer/contracts 和 #wallet。支持分享 #explorer/tx/{id}，切换导航保留钱包页面。钱包单独运行时可直接打开 http://localhost:18725/#wallet 。
+统一入口 http://localhost:18725/ 默认打开链上概览。「合约」和「钱包」分别对应 #explorer/contracts 和 #wallet。支持分享 `#explorer/tx/{id}?shard=2` 和 `#explorer/contracts?shard=2`。切换分片后，钱包同步选择执行片，清空旧回执和余额显示。打开 `#send/{address}?shard=2` 只预填收款方和分片，金额需重新输入。钱包单独运行时可直接打开 http://localhost:18725/#wallet 。
 
 GCK_EXPLORER 指定只读 Explorer 服务的内部地址，默认 http://127.0.0.1:18727 。Docker Compose 中设为 http://explorer:8080，Explorer 设置 GCK_GATEWAY=http://localnet:31901，无需发布 18727 端口。统一入口仅代理浏览器公开查询、ABI 下载和合约只读表单。
 
@@ -40,7 +40,7 @@ GCK_DEV_SPC=1/PUBLISH,1/DEPLOY,1/CALL scripts/gck-spc.sh run
 
 在钱包「合约」页签选择「导入与调用」「发布源码」或「部署合约包」。地址可带 contract_ 前缀。导入后自动加载 ABI，读取方法固定在导入时的锚点，重新导入可刷新。写入会重新核对最新 ABI 并展示扣款上限，需用户确认。发布可上传 .go 文件或粘贴源码，使用开发网默认编译器和运行时。部署接受二进制压缩包。当前账户最近 20 个地址保存在浏览器本地。
 
-浏览器地址详情可直接带入收款地址，金额始终留空。合约详情可带入分片和地址，打开钱包时重新获取最新合约。钱包侧的地址记录、合约详情和根片交易详情可返回浏览器。未打开钱包时先选择本地账户。跳转本身不会签名或广播。
+浏览器地址详情可直接带入收款地址，金额始终留空。合约详情可带入分片和地址，打开钱包时重新获取最新合约。钱包侧的地址记录、合约详情和各执行片的交易详情可返回浏览器。未打开钱包时先选择本地账户。跳转本身不会签名或广播。
 
 如需手工指定请求，展开「高级模式」。Shard 和 Gas 使用正整数，大整数 ABI 参数与 GCK 金额使用字符串。以下为字段示例，地址、源码和参数须换成目标链的实际值。
 

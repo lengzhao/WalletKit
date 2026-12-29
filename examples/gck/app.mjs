@@ -89,7 +89,7 @@ for(const id of ['create','restore'])action(id,async()=>{
   }
   token=user.token
   show('address',user.address)
-  if(browser)$('historyLink').href='#explorer/address/'+user.address
+  if(browser)navigation($('payShard').value)
   $('entry').hidden=true
   $('home').hidden=false
   const balance=await refresh().catch(()=>null)
@@ -127,14 +127,52 @@ function invalidate(){
   show('summary','')
   if(old)return api('cancel',{id:old.id}).catch(()=>{})
 }
+let balanceVersion=0
+function validShard(id){
+  return /^[1-9]\d*$/.test(id)&&Number.isSafeInteger(Number(id))
+}
+function publicLinks(suffix){
+  $('overviewNav').href=document.querySelector('.brand').href='#explorer/'+suffix
+  $('contractsNav').href='#explorer/contracts'+suffix
+}
+function navigation(id){
+  const valid=validShard(id)
+  $('historyLink').hidden=!valid
+  if(!valid)return
+  const suffix=id==='1'?'':'?shard='+id
+  $('historyLink').href='#explorer/address/'+$('address').textContent+suffix
+  publicLinks(suffix)
+  $('catalogNav').href=$('contractsNav').hash
+  $('walletNav').href='#wallet'+suffix
+}
+function switchShard(id){
+  if($('payShard').value!==id){
+    $('amount').value=''
+    $('payShard').value=id
+    $('payShard').oninput()
+  }
+  navigation(id)
+}
 $('payShard').oninput=()=>{
+  balanceVersion++
   show('balance','—')
   $('balance').title=''
   show('network','请刷新当前分片余额')
   const cancelled=invalidate()
   if(browser){
     stage()
-    $('historyLink').hidden=$('payShard').value!=='1'
+    const id=$('payShard').value.trim()
+    navigation(id)
+    $('tx').value=''
+    $('receiptShard').value=id
+    $('receiptShard').oninput()
+    if($('shard').value!==id){
+      $('shard').value=id
+      $('target').value=''
+      resetForm()
+    }
+    if(location.hash.startsWith('#wallet')&&!$('historyLink').hidden)
+      history.replaceState(null,'',$('walletNav').hash)
   }
   return cancelled
 }
@@ -264,8 +302,10 @@ function stage(){
   }
 }
 async function refresh(){
+  const current=++balanceVersion
   const shard=positive('payShard')
   const b=await api('balance',{shard})
+  if(current!==balanceVersion)return
   if(positive('payShard')!==shard||b.shard!==shard)throw Error('余额分片不一致')
   const exact=coins(b.balance)+' GCK'
   show('balance',balanceText(b.balance))
@@ -412,32 +452,40 @@ async function runMethod(){
   return previewContract()
 }
 function handoff(){
-  const send=location.hash.match(/^#send\/([a-f0-9]{64})$/i)
-  const call=location.hash.match(/^#contract\/([1-9]\d*)\/([a-f0-9]{64})$/i)
-  const publish=location.hash==='#publish/source'||location.hash==='#publish/example'
-  const example=location.hash==='#publish/example'
-  const deploy=location.hash==='#deploy/package'
-  const raw=location.hash.match(/^#package\/1\/([a-f0-9]{64})\/([a-f0-9]{64})$/)
+  const [path,query]=location.hash.split('?')
+  const send=path.match(/^#send\/([a-f0-9]{64})$/i)
+  const call=path.match(/^#contract\/([1-9]\d*)\/([a-f0-9]{64})$/i)
+  const example=path==='#publish/example'
+  const publish=path==='#publish/source'||example
+  const deploy=path==='#deploy/package'
+  const raw=path.match(/^#package\/([1-9]\d*)\/([a-f0-9]{64})\/([a-f0-9]{64})$/)
   if(!send&&!call&&!publish&&!deploy&&!raw)return
+  const ids=new URLSearchParams(query).getAll('shard')
+  const id=call?.[1]??raw?.[1]??ids[0]??'1'
+  if(ids.length>1||location.hash.split('?').length>2||(ids.length&&ids[0]!==id)||!validShard(id)){
+    show('status','无效的分片链接')
+    return
+  }
   if(!token){
     show('hint',publish||deploy?'请先创建或打开钱包，继续部署合约。首次使用请先领币。':'请先连接钱包，继续处理浏览器中的请求。')
     return
   }
-  history.replaceState(null,'','#wallet')
   if(pending||busy){show('status','请先处理当前交易，再从浏览器打开。');return}
+  switchShard(id)
+  history.replaceState(null,'',$('walletNav').hash)
   if(publish||deploy){
     panel('contract')
     mode(publish?'PUBLISH':'DEPLOY')
-    $('shard').value='1'
+    $('shard').value=id
     if(example)$('fillExample').click()
     else $(publish?'source':'codeFile').focus()
-  }else if(raw)openContract(1,raw[1],raw[2])
+  }else if(raw)openContract(Number(id),raw[2],raw[3])
   else if(send){
     panel('send')
     $('to').value=send[1].toLowerCase()
     $('amount').value=''
     $('amount').focus()
-  }else if(Number.isSafeInteger(Number(call[1])))openContract(Number(call[1]),call[2].toLowerCase())
+  }else openContract(Number(id),call[2].toLowerCase())
 }
 if(browser){
   action('fillExample',async()=>{
@@ -474,8 +522,8 @@ async function lookup(id,shard,auto=false){
 
   if(browser){
     $('receiptContract').hidden=true
-    $('detailLink').href='#explorer/tx/'+id
-    $('detailLink').hidden=shard!==1
+    $('detailLink').href='#explorer/tx/'+id+'?shard='+shard
+    $('detailLink').hidden=false
   }
   for(let n=0;n<(auto?30:1);n++){
     if(auto)await new Promise(resolve=>setTimeout(resolve,2000))
@@ -503,7 +551,7 @@ async function lookup(id,shard,auto=false){
       }
       const address=a.contract&&!r.systemContract?'\n合约地址\n'+a.contract:''
       show('result',(a.status==='success'?'执行成功':'执行状态 · '+a.status)+'\n手续费  '+coins(a.fee)+' GCK'+address)
-      if(token)await refresh().catch(()=>show('balance','—'))
+      if(token)await refresh().catch(()=>{if(version===v)show('balance','—')})
       return
     }
     show('result','等待链上确认，请稍后再查。')
@@ -565,6 +613,8 @@ if(browser){
           if(/^http:\/\/localhost:18725\/#(send|contract|publish|deploy|package)\//.test(href)){
             el.href=href.slice(href.indexOf('#'))
             el.className='wallet'
+          }else if(/^\/\?shard=[1-9]\d*$/.test(href)){
+            el.href='#explorer'+href
           }else if(/^\/(block|tx|address|contracts)(?:[/?]|$)/.test(href)){
             el.href=(el.hasAttribute('download')?'/explorer':'#explorer')+href
           }else el.removeAttribute('href')
@@ -598,8 +648,22 @@ if(browser){
   function route(){
     request?.abort()
     const hash=location.hash
-    const wallet=/^#(wallet$|send\/|contract\/|package\/|publish\/|deploy\/)/.test(hash)
+    const wallet=/^#(wallet(?:$|\?)|send\/|contract\/|package\/|publish\/|deploy\/)/.test(hash)
     const path=hash.startsWith('#explorer/')?hash.slice(9):'/'
+    if(!wallet||hash.startsWith('#wallet')){
+      const params=new URLSearchParams(hash.split('?')[1])
+      const id=params.get('shard')??'1'
+      if(validShard(id)&&params.getAll('shard').length<=1){
+        if(!busy&&!pending)switchShard(id)
+        else {
+          // Public browsing must not retarget a prepared or in-flight payment.
+          const current=$('payShard').value
+          navigation(current)
+          if(wallet)history.replaceState(null,'',$('walletNav').hash)
+          else publicLinks(id==='1'?'':'?shard='+id)
+        }
+      }
+    }
     const active=wallet?'walletNav':path.startsWith('/contracts')?'contractsNav':'overviewNav'
     for(const id of ['overviewNav','contractsNav','walletNav']){
       if(id===active)$(id).setAttribute('aria-current','page')
