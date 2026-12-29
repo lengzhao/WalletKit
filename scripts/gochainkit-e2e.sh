@@ -10,7 +10,7 @@
 #   - a passkey-approved transfer (virtual authenticator), refused for another
 #     shard and for a second use;
 #   - a cross-shard transfer whose source receipt carries the outbound
-#     envelope (destination arrival is GoChainKit S6, not asserted here).
+#     envelope, followed by destination credit verified by transaction ID.
 # Evidence: $DIR/evidence.jsonl and $DIR/test.log.
 #
 # Environment: DIR (default: mktemp), GOCHAINKIT_SRC, VALIDATORS (1),

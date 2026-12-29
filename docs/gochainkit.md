@@ -79,9 +79,9 @@ scripts/gochainkit-e2e.sh                       # 真实节点：克隆 go.mod �
 | `TestOptionalPasskeyAuthorization` | passkey 批准后改片号、费用、nonce 被拒；批准的交易签一次且节点接受；第二次使用和过期被拒；不用 passkey 也能签 |
 | `TestLiveNetwork`（e2e 脚本） | 见下 |
 
-### 本地双片验证（GoChainKit v0.3.0）
+### 本地双片验证（GoChainKit `v0.3.1`）
 
-两片各启动一个节点，使用加密密钥库、虚拟 Passkey 和本地网关。TestLiveNetwork 通过，生成 19 条记录，覆盖片内转账、篡改拒绝、授权消费与 2→1 跨片源片回执。未验证目的片到账。
+两片各启动一个节点，使用加密密钥库、虚拟 Passkey 和本地网关。TestLiveNetwork 通过，生成 21 条记录，覆盖片内转账、篡改拒绝、授权消费与 2→1 跨片到账。30 单位转账从 `included` 变为 `arrived`，签名交易复查时两跳均已验证，实际槽位分别为 3 和 5，尚未终局。终局与重组撤销、再次到账由模拟网关测试覆盖。
 
 ### 历史实测记录（2026-12-14，本机，GoChainKit 3e05f53，2 片 × 1 节点，费表：片 0 为 1/3，片 1 为 2/5）
 
@@ -98,6 +98,10 @@ scripts/gochainkit-e2e.sh                       # 真实节点：克隆 go.mod �
 
 CI 的 `test` 任务通过 `scripts/check.sh` 检查所有 Go 模块。`gochainkit` 任务单独运行双片脚本并上传证据。
 
-## 单列跟踪：跨片终局（依赖 GoChainKit S6）
+## 跨片到账与终局
 
-目的链到账、按交易 ID 绑定规范块的逐跳状态（已包含 / 已到账 / 已终局）、重组撤销，都依赖 S6 的查询接口。本模块目前只核对源链回执和首跳信封，不判定到账。S6 合并后补充 `Gateway` 的逐跳查询和演练，不阻塞本阶段。
+源片回执确认后，用 `gw.Track(ctx, signed.Shard, signed.ID, "arrived", time.Minute)` 等待到账。检查错误和 `Reached`，观察超时可能只返回部分历史。目标可选 `included`（源片已包含）、`arrived`（目的片已到账）或 `final`（两片均已终局）。到账后仍可能重组，需要跟踪撤销和再次到账时，应从开始就等待 `final` 并查看同一次跟踪的 `History`。
+
+`gw.Transfer(ctx, origin, id)` 读取一次。持有签名交易时，用 `gw.TransferOf(ctx, platform, signed)` 在执行链上重算 ID，并核对目的片和金额。两者均用返回值的 `Stage()` 判断当前阶段。GoChainKit 客户端负责相邻分片、实际处理槽位和规范块证据检查。网关缺少查询接口时返回 `gateway.ErrNoTransferQuery`，不会用余额推断到账。
+
+双片脚本在源片回执后等待到账，再按签名交易复查当前视图。证据文件分别记录跟踪历史和复查结果。

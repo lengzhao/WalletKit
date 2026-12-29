@@ -201,10 +201,24 @@ func TestLiveNetwork(t *testing.T) {
 	}
 	record(t, "passkey approval single use", nil)
 
-	// 3. Cross-shard transfer 2 -> 1: charged and receipted on shard 2. The
-	// destination credit is not asserted: arrival bound to the transaction
-	// needs GoChainKit S6 (tracked separately).
-	send("cross-shard 2->1 (source receipt only)", gochainkit.Tx{Kind: gochainkit.KindXTransfer, Shard: account.ShardID(2), DstShard: account.ShardID(1), To: to, Amount: 30}, signer)
+	// 3. Source inclusion alone does not establish destination credit.
+	cross := send("cross-shard 2->1", gochainkit.Tx{Kind: gochainkit.KindXTransfer, Shard: account.ShardID(2), DstShard: account.ShardID(1), To: to, Amount: 30}, signer)
+	tr, err := gw.Track(ctx, cross.Shard, cross.ID, "arrived", time.Minute)
+	if err != nil {
+		t.Fatal(err)
+	}
+	record(t, "cross-shard tracking", tr)
+	if !tr.Reached {
+		t.Fatalf("no arrival: %+v", tr)
+	}
+	view, err := gw.TransferOf(ctx, p, cross)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if view.Stage() != "arrived" && view.Stage() != "final" {
+		t.Fatalf("credit no longer verified: %+v", view)
+	}
+	record(t, "cross-shard credit", view)
 }
 
 func tamper(t *testing.T, s gochainkit.Signed, field string, v any) gochainkit.Signed {

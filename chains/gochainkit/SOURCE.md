@@ -1,6 +1,6 @@
 # 源码合约钱包
 
-使用 GoChainKit v0.3.0 和 VM v0.3.0。在 WalletKit 根目录执行下列命令。开发网配置见 [GoChainKit 启动文档](https://github.com/lengzhao/GoChainKit/blob/v0.3.0/docs/source-shardnet.md)。
+使用 GoChainKit `v0.3.1` 和 VM v0.3.0。在 WalletKit 根目录执行下列命令。开发网配置见 [GoChainKit 启动文档](https://github.com/lengzhao/GoChainKit/blob/v0.3.1/docs/source-shardnet.md)。
 
     scripts/check.sh
     (cd chains/gochainkit && go test -v -count=1 -run TestSourceCLI)
