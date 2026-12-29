@@ -7,7 +7,7 @@
 | [compatibility.md](compatibility.md) | 钱包 / 链 / 测试网 / 平台兼容矩阵与核实证据 | 范围已确认（方案 A）；限制项均附来源或实测记录（2026-12-14）；“已验证”状态待真机验收 |
 | [passkey-drill.md](passkey-drill.md) | Passkey 真机演练脚本与记录模板 | 可执行 |
 | [spc.md](spc.md) | Secure Payment Confirmation 原生交易确认：校验流程、可见性分级、兼容表、模拟结果与真机演练 | 代码与模拟完成，macOS Chrome 真机通过，地址尾部截断 |
-| [gochainkit.md](gochainkit.md) | GoChainKit 账户 v3 集成：复用范围、依赖方向、授权与链上签名、测试与实测记录 | 当前 |
+| [gochainkit.md](gochainkit.md) | GoChainKit 账户 v1 集成：复用范围、依赖方向、授权与链上签名、测试与实测记录 | 当前 |
 | [roadmap.md](roadmap.md) | 当前阶段 GoChainKit 集成，暂缓的 v1.0.0 多链子任务 | 当前 |
 
 尚未编写（随对应子任务交付）：钱包验收脚本、API 参考、升级与回滚、已知限制、安全评审报告。

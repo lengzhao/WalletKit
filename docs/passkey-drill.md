@@ -1,6 +1,6 @@
 # Passkey 真机演练脚本
 
-对应验收标准 2。演练用 `examples/passkey`（独立 Go 模块），在内存中的 GoChainKit 两分片平台上签账户 v3 交易，密钥只在内存里，进程退出就清空。SPC 原生确认的演练见 [spc.md](spc.md#真机演练rock)。
+对应验收标准 2。演练用 `examples/passkey`（独立 Go 模块），在内存中的 GoChainKit 两分片平台上签账户 v1 交易，密钥只在内存里，进程退出就清空。SPC 原生确认的演练见 [spc.md](spc.md#真机演练rock)。
 
 ## 准备
 
@@ -17,7 +17,7 @@
 | # | 操作 | 预期 |
 |---|---|---|
 | 1 | 点「注册普通 passkey」，按系统提示完成生物识别 | 绿色 `registered`；凭据表出现 1 条，signCount 0 |
-| 2 | 普通 WebAuthn 区点「批准并签名」（默认收款地址 / 10 / 分片 0→1） | 设备弹出验证；返回 `signed`、`payloadSHA256`、`txID`、`nodeAccepted: true`；signCount 增加 |
+| 2 | 普通 WebAuthn 区点「批准并签名」（默认收款地址 / 10 / 默认执行片和目的片均为列表第一片） | 设备弹出验证；返回 `signed`、`payloadSHA256`、`txID`、`nodeAccepted: true`；signCount 增加 |
 | 3 | 在系统弹窗点取消 | 红色 `NotAllowedError`，服务端无签名 |
 | 4 | 点「重放上一次断言」 | 红色 `403 … unknown or used ceremony` |
 | 5 | 点「批准后服务端篡改金额」并完成验证 | 红色 `403 … Error validating challenge`，没有签名 |

@@ -3,9 +3,11 @@ package main
 import (
 	"context"
 	"encoding/hex"
+	"testing"
+
 	wallet "github.com/lengzhao/WalletKit"
 	"github.com/lengzhao/WalletKit/signer/ed25519mem"
-	"testing"
+	"github.com/lengzhao/WalletKit/wallettest"
 )
 
 func TestTransfer(t *testing.T) {
@@ -16,6 +18,9 @@ func TestTransfer(t *testing.T) {
 	a := account{ChainID: "demo-1", Address: hex.EncodeToString(key), Key: key}
 	tx := transfer{"bob", 10, 1}
 	d := demoChain{}
+	foreign := a
+	foreign.ChainID = "foreign"
+	wallettest.CheckAdapter(t, d, s, a, foreign, tx, []byte(nil))
 	p, err := wallet.Sign(context.Background(), d, a, tx, s)
 	if err != nil {
 		t.Fatal(err)

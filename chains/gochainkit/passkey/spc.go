@@ -1,13 +1,12 @@
-package gochainkit
+package passkey
 
 import (
 	"encoding/hex"
 	"fmt"
 	"strconv"
 
+	gck "github.com/lengzhao/WalletKit/chains/gochainkit"
 	"github.com/lengzhao/WalletKit/passkey"
-
-	"github.com/lengzhao/GoChainKit/model/account"
 )
 
 // Display configures how a transfer appears in a Secure Payment Confirmation
@@ -42,8 +41,8 @@ type Display struct {
 // The executing chain ID and signing domain are bound by the signature only.
 // Contract deployment and calls cannot be shown unambiguously (code, input
 // and gas are not payment fields) and are refused.
-func (ad Adapter) PaymentIntent(a Account, t Tx, d Display) (passkey.Intent, error) {
-	if t.Kind != account.KindTransfer && t.Kind != account.KindXTransfer {
+func PaymentIntent(ad gck.Adapter, a gck.Account, t gck.Tx, d Display) (passkey.Intent, error) {
+	if !t.IsTransfer() {
 		return passkey.Intent{}, fmt.Errorf("gochainkit: kind %d cannot be shown in a payment confirmation; only transfers can", t.Kind)
 	}
 	if d.PayeeTail < 0 || d.PayeeTail > 2*len(t.To) {
@@ -53,6 +52,7 @@ func (ad Adapter) PaymentIntent(a Account, t Tx, d Display) (passkey.Intent, err
 	if err != nil {
 		return passkey.Intent{}, err
 	}
+
 	src := *t.Shard
 	dst := src
 	if t.DstShard != nil {

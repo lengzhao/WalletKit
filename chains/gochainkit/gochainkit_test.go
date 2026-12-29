@@ -6,23 +6,26 @@ import (
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/hex"
-	"encoding/json"
 	"errors"
 	"strings"
 	"testing"
 
-	walletkit "github.com/lengzhao/WalletKit"
-	"github.com/lengzhao/WalletKit/chains/gochainkit"
-
+	"github.com/lengzhao/GoChainKit/cap/asset"
 	assetcap "github.com/lengzhao/GoChainKit/cap/asset"
 	keycap "github.com/lengzhao/GoChainKit/cap/keystore"
 	shardcap "github.com/lengzhao/GoChainKit/cap/shard"
 	signcap "github.com/lengzhao/GoChainKit/cap/signer"
+	"github.com/lengzhao/GoChainKit/common/wirecodec"
 	"github.com/lengzhao/GoChainKit/core"
 	"github.com/lengzhao/GoChainKit/keystore"
 	gcked "github.com/lengzhao/GoChainKit/keystore/ed25519"
 	kssigner "github.com/lengzhao/GoChainKit/keystore/signer"
 	"github.com/lengzhao/GoChainKit/model/account"
+	"github.com/lengzhao/GoChainKit/model/system"
+	walletkit "github.com/lengzhao/WalletKit"
+	"github.com/lengzhao/WalletKit/chains/gochainkit"
+	gckks "github.com/lengzhao/WalletKit/chains/gochainkit/keystore"
+	"github.com/lengzhao/WalletKit/wallettest"
 )
 
 // net is a two-shard platform with one account engine per shard: the engine
@@ -32,19 +35,20 @@ type net struct {
 	engines []*account.Engine
 }
 
-var fees = []account.FeeRule{{Transfer: 1, CrossTransfer: 3, GasPrice: 1}, {Transfer: 2, CrossTransfer: 5, GasPrice: 2}}
+var fees = []account.FeeRule{{GasPrice: asset.Units(1)}, {GasPrice: asset.Units(2)}}
 
 func newNet(t *testing.T) *net {
 	t.Helper()
 	pid := sha256.Sum256([]byte("walletkit-test-platform"))
 	n := &net{p: &gochainkit.Platform{Platform: hex.EncodeToString(pid[:])}}
-	for i := range uint32(2) {
+	n.engines = append(n.engines, nil)
+	for i := uint64(1); i <= 2; i++ {
 		network := account.ShardNetwork(pid[:], i)
 		e, err := account.New(account.Config{
 			Network:    network,
 			Signatures: gcked.Verifier{},
-			Shard:      &account.ShardConfig{Platform: pid[:], ID: i, Count: 2},
-			Fees:       account.FeeTable{fees[i]},
+			Shard:      &account.ShardConfig{Platform: pid[:], ID: i},
+			Fees:       account.FeeTable{fees[i%2]},
 		})
 		if err != nil {
 			t.Fatal(err)
@@ -54,14 +58,14 @@ func newNet(t *testing.T) *net {
 			t.Fatal(err)
 		}
 		n.engines = append(n.engines, e)
-		n.p.Shards = append(n.p.Shards, gochainkit.Shard{ID: i, Network: network, Chain: hex.EncodeToString(chain[:]), Fees: fees[i]})
+		n.p.Shards = append(n.p.Shards, gochainkit.Shard{ID: i, Network: network, Chain: hex.EncodeToString(chain[:]), Fees: fees[i%2]})
 	}
 	return n
 }
 
-// admit is what a node does with a submission: decode the canonical JSON,
+// admit is what a node does with a submission: decode the canonical CBOR,
 // verify the signature under its own chain and check routing.
-func (n *net) admit(shard uint32, data []byte) (core.Transaction, error) {
+func (n *net) admit(shard uint64, data []byte) (core.Transaction, error) {
 	return n.engines[shard].DecodeTransaction(data)
 }
 
@@ -83,21 +87,21 @@ func keystoreSigner(t *testing.T) *kssigner.Signer {
 	return s
 }
 
-func setup(t *testing.T) (*net, gochainkit.Account, gochainkit.KeystoreSigner) {
+func setup(t *testing.T) (*net, gochainkit.Account, gckks.Signer) {
 	t.Helper()
 	n := newNet(t)
 	s := keystoreSigner(t)
-	a, err := n.p.KeystoreAccount(context.Background(), s)
+	a, err := gckks.Account(context.Background(), n.p, s)
 	if err != nil {
 		t.Fatal(err)
 	}
-	return n, a, gochainkit.KeystoreSigner{S: s}
+	return n, a, gckks.Signer{S: s}
 }
 
 func bob() assetcap.Address { return assetcap.Address(sha256.Sum256([]byte("bob"))) }
 
-func transfer(shard uint32, nonce, fee uint64) gochainkit.Tx {
-	return gochainkit.Tx{Kind: account.KindTransfer, Shard: account.ShardID(shard), Nonce: nonce, To: bob(), Amount: 100, Fee: fee}
+func transfer(shard uint64, nonce, fee uint64) gochainkit.Tx {
+	return gochainkit.Tx{Kind: gochainkit.KindTransfer, Shard: account.ShardID(shard), Nonce: nonce, To: bob(), Amount: 100, Fee: fee}
 }
 
 func rawData(t *testing.T, s gochainkit.Signed) []byte {
@@ -120,7 +124,7 @@ func TestNodeVerifiesExplicitShardTransaction(t *testing.T) {
 		tx   gochainkit.Tx
 	}{
 		{"transfer on shard 1", transfer(1, 1, 2)},
-		{"cross-shard 0 -> 1", gochainkit.Tx{Kind: account.KindXTransfer, Shard: account.ShardID(0), DstShard: account.ShardID(1), Nonce: 1, To: bob(), Amount: 50, Fee: 3}},
+		{"cross-shard 2 -> 1", gochainkit.Tx{Kind: gochainkit.KindXTransfer, Shard: account.ShardID(2), DstShard: account.ShardID(1), Nonce: 1, To: bob(), Amount: 50, Fee: 3}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			signed, err := gochainkit.Sign(ctx, n.p, a, tc.tx, signer)
@@ -140,7 +144,7 @@ func TestNodeVerifiesExplicitShardTransaction(t *testing.T) {
 			if err := n.engines[signed.Shard].ValidateTransaction(ctx, admitted); err != nil {
 				t.Fatal(err)
 			}
-			other := 1 - signed.Shard
+			other := 3 - signed.Shard
 			_, err = n.admit(other, rawData(t, signed))
 			var wrong *account.WrongShardError
 			if !errors.As(err, &wrong) || wrong.Expected != signed.Shard {
@@ -155,36 +159,27 @@ func TestNodeVerifiesExplicitShardTransaction(t *testing.T) {
 func TestNodeRejectsTampering(t *testing.T) {
 	n, a, signer := setup(t)
 	ctx := context.Background()
-	signed, err := gochainkit.Sign(ctx, n.p, a, gochainkit.Tx{Kind: account.KindXTransfer, Shard: account.ShardID(0), DstShard: account.ShardID(1), Nonce: 4, To: bob(), Amount: 50, Fee: 3}, signer)
+	signed, err := gochainkit.Sign(ctx, n.p, a, gochainkit.Tx{Kind: gochainkit.KindXTransfer, Shard: account.ShardID(2), DstShard: account.ShardID(1), Nonce: 4, To: bob(), Amount: 50, Fee: 3}, signer)
 	if err != nil {
 		t.Fatal(err)
 	}
 	forge := func(field string, v any) []byte {
-		var m map[string]any
-		if err := json.Unmarshal(rawData(t, signed), &m); err != nil {
-			t.Fatal(err)
-		}
-		if v == nil {
-			delete(m, field)
-		} else {
-			m[field] = v
-		}
-		b, _ := json.Marshal(m)
-		return b
+		return rawData(t, tamper(t, signed, field, v))
+
 	}
 	for name, c := range map[string]struct {
-		shard uint32
+		shard uint64
 		data  []byte
 	}{
-		"shard changed 0->1":  {1, forge("Shard", 1)},
-		"shard dropped":       {0, forge("Shard", nil)},
-		"dst shard changed":   {0, forge("DstShard", 0)},
-		"dst shard dropped":   {0, forge("DstShard", nil)},
-		"fee lowered":         {0, forge("Fee", 2)},
-		"fee raised":          {0, forge("Fee", 4)},
-		"nonce changed":       {0, forge("Nonce", 5)},
-		"amount changed":      {0, forge("Amount", 51)},
-		"recipient unchanged": {0, nil}, // control: the original is accepted
+		"shard changed 2->3":  {2, forge("Shard", 3)},
+		"shard dropped":       {2, forge("Shard", nil)},
+		"dst shard changed":   {2, forge("DstShard", 0)},
+		"dst shard dropped":   {2, forge("DstShard", nil)},
+		"fee lowered":         {2, forge("Fee", 2)},
+		"fee raised":          {2, forge("Fee", 4)},
+		"nonce changed":       {2, forge("Nonce", 5)},
+		"amount changed":      {2, forge("Amount", 51)},
+		"recipient unchanged": {2, nil}, // control: the original is accepted
 	} {
 		t.Run(name, func(t *testing.T) {
 			if c.data == nil {
@@ -199,8 +194,8 @@ func TestNodeRejectsTampering(t *testing.T) {
 		})
 	}
 
-	// Signed under shard 1's chain ID but declaring shard 0.
-	tx := transfer(0, 1, 1)
+	// Signed under shard 1's chain ID but declaring shard 2.
+	tx := transfer(2, 1, 1)
 	tx.PublicKey = a.Key
 	payload, err := tx.SigningPayload()
 	if err != nil {
@@ -212,11 +207,12 @@ func TestNodeRejectsTampering(t *testing.T) {
 		t.Fatal(err)
 	}
 	tx.Signature = sig
-	data, _ := json.Marshal(tx)
-	if _, err := n.admit(0, data); err == nil {
+	v, _ := tx.Transaction()
+	data, _ := wirecodec.Marshal(v)
+	if _, err := n.admit(2, data); err == nil {
 		t.Fatal("node accepted a signature under another chain")
 	}
-	if err := (gochainkit.Adapter{P: n.p}).Verify(a, transfer(0, 1, 1), sig); err == nil {
+	if err := (gochainkit.Adapter{P: n.p}).Verify(a, transfer(2, 1, 1), sig); err == nil {
 		t.Fatal("adapter accepted a signature under another chain")
 	}
 }
@@ -243,17 +239,17 @@ func TestRejectedBeforeSigning(t *testing.T) {
 		tx   gochainkit.Tx
 		want string
 	}{
-		"missing shard":      {a, gochainkit.Tx{Kind: account.KindTransfer, Nonce: 1, To: bob(), Amount: 1, Fee: 9}, "Shard required"},
-		"shard out of range": {a, transfer(2, 1, 9), "not in platform"},
-		"dst out of range":   {a, gochainkit.Tx{Kind: account.KindXTransfer, Shard: account.ShardID(0), DstShard: account.ShardID(7), Nonce: 1, To: bob(), Amount: 1, Fee: 9}, "DstShard 7"},
-		"dst equals shard":   {a, gochainkit.Tx{Kind: account.KindXTransfer, Shard: account.ShardID(0), DstShard: account.ShardID(0), Nonce: 1, To: bob(), Amount: 1, Fee: 9}, "own shard"},
+		"missing shard":      {a, gochainkit.Tx{Kind: gochainkit.KindTransfer, Nonce: 1, To: bob(), Amount: 1, Fee: 9}, "Shard required"},
+		"shard out of range": {a, transfer(3, 1, 9), "not in platform"},
+		"dst out of range":   {a, gochainkit.Tx{Kind: gochainkit.KindXTransfer, Shard: account.ShardID(2), DstShard: account.ShardID(7), Nonce: 1, To: bob(), Amount: 1, Fee: 9}, "DstShard 7"},
+		"dst equals shard":   {a, gochainkit.Tx{Kind: gochainkit.KindXTransfer, Shard: account.ShardID(2), DstShard: account.ShardID(2), Nonce: 1, To: bob(), Amount: 1, Fee: 9}, "own shard"},
 		"fee below shard 1":  {a, transfer(1, 1, 1), "below shard 1 minimum 2"},
-		"xfer fee below":     {a, gochainkit.Tx{Kind: account.KindXTransfer, Shard: account.ShardID(0), DstShard: account.ShardID(1), Nonce: 1, To: bob(), Amount: 1, Fee: 2}, "below shard 0 minimum 3"},
-		"zero nonce":         {a, transfer(0, 0, 1), "invalid account transaction"},
-		"other platform":     {foreign, transfer(0, 1, 1), "is not platform"},
-		"address/key differ": {gochainkit.Account{ChainID: a.ChainID, Address: a.Address, Key: otherKey.Public().(ed25519.PublicKey)}, transfer(0, 1, 1), "does not match"},
+		"xfer fee below":     {a, gochainkit.Tx{Kind: gochainkit.KindXTransfer, Shard: account.ShardID(2), DstShard: account.ShardID(1), Nonce: 1, To: bob(), Amount: 1, Fee: 0}, "below shard 2 minimum 1"},
+		"zero nonce":         {a, transfer(2, 0, 1), "invalid account transaction"},
+		"other platform":     {foreign, transfer(2, 1, 1), "is not platform"},
+		"address/key differ": {gochainkit.Account{ChainID: a.ChainID, Address: a.Address, Key: otherKey.Public().(ed25519.PublicKey)}, transfer(2, 1, 1), "does not match"},
 		"tx key not account": {a, func() gochainkit.Tx {
-			t := transfer(0, 1, 1)
+			t := transfer(2, 1, 1)
 			t.PublicKey = otherKey.Public().(ed25519.PublicKey)
 			return t
 		}(), "not the account key"},
@@ -271,7 +267,7 @@ func TestRejectedBeforeSigning(t *testing.T) {
 	}
 }
 
-// The adapter's keystore signer signs only account v3 envelopes.
+// The adapter's keystore signer signs only account v1 envelopes.
 func TestKeystoreSignerScope(t *testing.T) {
 	_, _, signer := setup(t)
 	ctx := context.Background()
@@ -302,7 +298,7 @@ func TestCheckReceipt(t *testing.T) {
 	}
 	for name, r := range map[string]gochainkit.Receipt{
 		"other tx":    {ID: strings.Repeat("ab", 32), Shard: 1, BlockID: "b", Transfer: true},
-		"other shard": {ID: signed.ID, Shard: 0, BlockID: "b", Transfer: true},
+		"other shard": {ID: signed.ID, Shard: 2, BlockID: "b", Transfer: true},
 		"no block":    {ID: signed.ID, Shard: 1, Transfer: true},
 		"wrong kind":  {ID: signed.ID, Shard: 1, BlockID: "b", Contract: &account.Receipt{}},
 	} {
@@ -314,7 +310,7 @@ func TestCheckReceipt(t *testing.T) {
 
 func TestCheckCrossShardReceipt(t *testing.T) {
 	n, a, signer := setup(t)
-	tx := gochainkit.Tx{Kind: account.KindXTransfer, Shard: account.ShardID(0), DstShard: account.ShardID(1), Nonce: 1, To: bob(), Amount: 50, Fee: 3}
+	tx := gochainkit.Tx{Kind: gochainkit.KindXTransfer, Shard: account.ShardID(2), DstShard: account.ShardID(1), Nonce: 1, To: bob(), Amount: 50, Fee: 3}
 	signed, err := gochainkit.Sign(context.Background(), n.p, a, tx, signer)
 	if err != nil {
 		t.Fatal(err)
@@ -322,26 +318,65 @@ func TestCheckCrossShardReceipt(t *testing.T) {
 	id, _ := hex.DecodeString(signed.ID)
 	from, _ := gochainkit.ParseAddress(a.Address)
 	env := func(mod func(*shardcap.Envelope, *shardcap.Transfer)) gochainkit.Receipt {
-		pay := shardcap.Transfer{From: from, To: bob(), Amount: 50}
-		m := shardcap.Envelope{Version: shardcap.EnvelopeVersion, Kind: shardcap.KindTransfer, Origin: 0, Dst: 1, NextHop: 1}
+		pay := shardcap.Transfer{From: from, To: bob(), Amount: asset.Units(50)}
+		m := shardcap.Envelope{Version: shardcap.EnvelopeVersion, Origin: 2, Dst: 1, NextHop: 1}
 		copy(m.OriginTx[:], id)
 		mod(&m, &pay)
-		m.Payload = pay.Encode()
-		return gochainkit.Receipt{ID: signed.ID, Shard: 0, BlockID: "b", Outbound: &m}
+		m.Payload = system.CrossShard.Message(system.Receive, pay.Encode()).Encode()
+		return gochainkit.Receipt{ID: signed.ID, Shard: 2, BlockID: "b", Outbound: &m}
 	}
 	if err := gochainkit.CheckReceipt(signed, env(func(*shardcap.Envelope, *shardcap.Transfer) {})); err != nil {
 		t.Fatal(err)
 	}
 	for name, r := range map[string]gochainkit.Receipt{
-		"no envelope":    {ID: signed.ID, Shard: 0, BlockID: "b", Transfer: true},
+		"no envelope":    {ID: signed.ID, Shard: 2, BlockID: "b", Transfer: true},
 		"other origin":   env(func(m *shardcap.Envelope, _ *shardcap.Transfer) { m.Origin = 1 }),
 		"other tx":       env(func(m *shardcap.Envelope, _ *shardcap.Transfer) { m.OriginTx[0] ^= 1 }),
 		"other dst":      env(func(m *shardcap.Envelope, _ *shardcap.Transfer) { m.Dst = 0 }),
-		"other amount":   env(func(_ *shardcap.Envelope, p *shardcap.Transfer) { p.Amount = 49 }),
+		"other amount":   env(func(_ *shardcap.Envelope, p *shardcap.Transfer) { p.Amount = asset.Units(49) }),
 		"other receiver": env(func(_ *shardcap.Envelope, p *shardcap.Transfer) { p.To[0] ^= 1 }),
 	} {
 		if err := gochainkit.CheckReceipt(signed, r); err == nil {
 			t.Fatalf("%s: accepted", name)
 		}
+	}
+}
+
+func TestAdapterContract(t *testing.T) {
+	n, a, k := setup(t)
+	foreign := a
+	foreign.ChainID = "foreign"
+	wallettest.CheckAdapter(t, gochainkit.Adapter{P: n.p}, k, a, foreign, transfer(1, 1, 2), []byte(nil))
+}
+
+type callbackSigner func(context.Context, []byte) ([]byte, error)
+
+func (f callbackSigner) Sign(ctx context.Context, b []byte) ([]byte, error) { return f(ctx, b) }
+
+func TestSignUsesIsolatedSnapshot(t *testing.T) {
+	n, a, k := setup(t)
+	tx := transfer(1, 1, 2)
+	signed, err := gochainkit.Sign(t.Context(), n.p, a, tx, callbackSigner(func(ctx context.Context, b []byte) ([]byte, error) {
+		*tx.Shard = 2
+		a.Key[0] ^= 1
+		n.p.Shards[0].Chain = "invalid"
+		return k.Sign(ctx, b)
+	}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if signed.Shard != 1 {
+		t.Fatal("shard changed")
+	}
+	if _, err = n.admit(1, rawData(t, signed)); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestPublicSealVerifiesProof(t *testing.T) {
+	n, a, _ := setup(t)
+	ad := gochainkit.Adapter{P: n.p}
+	if got, err := ad.Seal(a, transfer(1, 1, 2), make([]byte, ed25519.SignatureSize)); !errors.Is(err, walletkit.ErrInvalidProof) || got.Data != "" {
+		t.Fatalf("Seal returned %+v, %v", got, err)
 	}
 }

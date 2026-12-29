@@ -12,15 +12,13 @@ jobs:
           go-version: stable
           cache: false
       - run: test -z "$(gofmt -l .)"
-      - run: go vet ./...
-      - run: go test -race ./...
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: scripts/check.sh
       - run: go run ./examples/transfer
-      - name: WebAuthn and SPC HTTP drills
-        working-directory: examples/passkey
-        run: |
-          go mod verify
-          go vet ./...
-          go test -race -count=1 -v ./...
+      - run: node --test examples/passkey/online-ui.test.cjs
+      - run: node --test examples/gck/vault.test.mjs
 
   # Browser regression for examples/passkey/index.html in real headless Chrome
   # (virtual authenticator, SPC auto-accept/cancel). SPC is unavailable on
@@ -38,11 +36,20 @@ jobs:
           node-version: 22
       - shell: bash
         run: scripts/spc-e2e.sh 2>&1 | tee "$RUNNER_TEMP/spc-e2e.log"
+      - name: Localhost wallet with Chrome SPC and two real shards
+        shell: bash
+        run: DIR="$RUNNER_TEMP/localhost-wallet" BROWSER=1 scripts/localhost-wallet-e2e.sh
       - if: always()
         uses: actions/upload-artifact@v4
         with:
           name: spc-chrome-e2e-log
-          path: ${{ runner.temp }}/spc-e2e.log
+          path: |
+            ${{ runner.temp }}/spc-e2e.log
+            ${{ runner.temp }}/localhost-wallet/evidence.jsonl
+            ${{ runner.temp }}/localhost-wallet/test.log
+            ${{ runner.temp }}/localhost-wallet/browser/browser-evidence.jsonl
+            ${{ runner.temp }}/localhost-wallet/browser/chrome-version.txt
+            ${{ runner.temp }}/localhost-wallet/browser/wallet.log
           if-no-files-found: ignore
 
   # chains/gochainkit is a nested module: the root ./... does not include it.
@@ -57,9 +64,6 @@ jobs:
         with:
           go-version: stable
           cache: false
-      - run: go mod verify
-      - run: go vet ./...
-      - run: go test -race -count=1 -v ./...
       - name: Real GoChainKit nodes (2 shards), receipts and passkey authorization
         run: DIR="$RUNNER_TEMP/gck-e2e" ../../scripts/gochainkit-e2e.sh
       - if: always()

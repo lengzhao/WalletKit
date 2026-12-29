@@ -12,7 +12,7 @@
 
 ```
 页面                       服务端（passkey.Service）                  GoChainKit
- │ 选择收款方/金额/分片 ──▶ Adapter.PaymentIntent(tx)  ─────────────▶ 签名信封（执行链域 + 规范交易）
+ │ 选择收款方/金额/分片 ──▶ gckpass.PaymentIntent(ad, a, tx, display)  ─────────────▶ 签名信封（执行链域 + 规范交易）
  │                         BeginPaymentConfirmation(intent)
  │ ◀── PaymentRequest 数据 （challenge = H(信封, 展示字段, nonce, 过期时间, …)）
  │ new PaymentRequest(...).show()   ← 浏览器原生弹窗 + Touch ID / Windows Hello
@@ -32,7 +32,7 @@
 | `passkey` | `Service.BeginPaymentConfirmation` | 发起 SPC 仪式，返回原样交给浏览器的 `PaymentRequest`（`iconMustBeShown: true`）。 |
 | `passkey` | `Service.FinishAuthorization` | 两种仪式共用。SPC 仪式只接受 `payment.get` 且展示一致的断言；普通仪式只接受 `webauthn.get`。 |
 | `passkey` | `Authorization.SPC` | 是否来自 SPC。计入封存摘要，改动即失效。应用可据此要求"必须 SPC"。 |
-| `chains/gochainkit` | `Adapter.PaymentIntent(a, tx, Display{Unit, Icon, PayeeTail})` | 由账户 v3 交易生成 intent：签名字节 + 展示。只支持转账与跨片转账；合约部署/调用无法无歧义展示，直接拒绝。`PayeeTail` > 0 时工具行前置收款地址末尾 N 个十六进制字符（`to …9b4d7a51 · GoChainKit shard …`），默认 0 不加；`payeeName` 始终是完整地址。 |
+| `chains/gochainkit/passkey` | `gckpass.PaymentIntent(ad, a, tx, gckpass.Display{Unit, Icon, PayeeTail})` | 由账户 v1 交易生成 intent：签名字节 + 展示。只支持转账与跨片转账；合约部署/调用无法无歧义展示，直接拒绝。`PayeeTail` > 0 时工具行前置收款地址末尾 N 个十六进制字符（`to …9b4d7a51 · GoChainKit shard …`），默认 0 不加；`payeeName` 始终是完整地址。 |
 
 ## 服务端校验（对应规范 §9.1）
 
@@ -43,7 +43,7 @@
 5. Chrome 每次 SPC 都会返回未请求的 `payment` 客户端扩展输出（以及 clientData 中的 `browserBoundPublicKey`）。这些不在 passkey 签名范围内，WalletKit 不使用浏览器绑定密钥，所以丢弃该输出。这是真 Chrome 模拟演练中发现的问题，软件认证器现在也会产生这个输出，作为回归测试。
 6. 一次性：仪式记录与授权 grant 都由 `Store.TakePending` 原子删除。重放、过期、取消都得不到授权，`Guard` 拒签。
 
-## 可见性分级（GoChainKit 账户 v3 转账）
+## 可见性分级（历史实测，GoChainKit 账户 v3 转账）
 
 2026-12-15，macOS Chrome 159 真机记录。使用 Chrome 内置凭据，nonce 8 的 10 GCK 交易通过 SPC，内存节点接受。另一次 nonce 9 的截图仅证明以下字段可见，不证明该笔签名成功。同环境使用 1Password 凭据时普通 WebAuthn 成功，SPC 批准后未出现 Touch ID，返回 NotAllowedError，原因未确定。
 
@@ -138,7 +138,7 @@ SPC 失败时，日志记录失败阶段、错误名和原始消息，不记录�
 | 命令 | 覆盖 |
 |---|---|
 | `go test ./passkey` | SPC 成功且只签一次；页面改展示（金额/币种/收款方/工具/图标/payeeOrigin）、`payment.rpId`/`topOrigin` 错误、缺 `payment` 成员；批准后改签名字节（金额/收款方）或改展示；普通断言冒充 SPC、SPC 断言冒充普通仪式；重放；错误 origin；无 UV；过期；取消后无授权；伪造 `SPC` 标记；展示字段校验；注册选项 |
-| `cd chains/gochainkit && go test -run SPC ./...` | 账户 v3 跨片转账：展示内容；改收款方/金额/分片展示被拒；批准后改收款方/金额/目的片/手续费被 Guard 拒绝；节点引擎接受；二次使用被拒；合约调用拒绝 |
+| `cd chains/gochainkit && go test -run SPC ./...` | 账户 v1 跨片转账：展示内容；改收款方/金额/分片展示被拒；批准后改收款方/金额/目的片/手续费被 Guard 拒绝；节点引擎接受；二次使用被拒；合约调用拒绝 |
 | `cd examples/passkey && go test ./...` | HTTP 层：普通演练（原有）+ SPC 演练（注册支付凭据、2^53+1 金额、重放、页面篡改、服务端篡改金额/收款方、普通断言冒充） |
 | `scripts/spc-e2e.sh` | 真 Chrome headless + 虚拟平台认证器 + `Page.setSPCTransactionMode`：见下 |
 

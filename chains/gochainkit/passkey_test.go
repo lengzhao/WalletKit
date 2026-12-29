@@ -75,7 +75,7 @@ func TestOptionalPasskeyAuthorization(t *testing.T) {
 	// Tampered after approval: shard, fee or nonce differ from the approved
 	// envelope, so the guard refuses before the key is used.
 	for name, mod := range map[string]func(*gochainkit.Tx){
-		"shard": func(x *gochainkit.Tx) { x.Shard = account.ShardID(0) },
+		"shard": func(x *gochainkit.Tx) { x.Shard = account.ShardID(2) },
 		"fee":   func(x *gochainkit.Tx) { x.Fee = 3 },
 		"nonce": func(x *gochainkit.Tx) { x.Nonce = 2 },
 	} {

@@ -36,5 +36,7 @@ go.work.sum
 .env.*
 *.pem
 *.key
-/keystore/
+/keystore/**
+!/keystore/**/
+!/keystore/**/*.go
 /transfer
