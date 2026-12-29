@@ -27,6 +27,6 @@ require (
 )
 
 require (
-	github.com/lengzhao/GoChainKit v0.3.1-0.20261229150458-55f9608b173d
+	github.com/lengzhao/GoChainKit v0.3.1
 	github.com/lengzhao/pluginkit v0.2.1 // indirect
 )
