@@ -41,7 +41,7 @@ function chain(root,p){
     root.append(el('article',dl))
   }
   if(b){
-    root.append(el('article','分片 '+s+' · 高度 ',detail('block',b.ID,s,'#'+b.Height),' · 出块人（委员会索引）'+b.Producer+' · '+(b.Txs?.length??0)+' 笔交易',el('br'),el('code',b.ID)))
+    root.append(el('article','分片 '+s+' · 高度 ',detail('block',b.ID,s,'#'+b.Height),' · 出块人（委员会索引）'+b.Producer+' · '+b.TxCount+' 笔交易',el('br'),el('code',b.ID)))
     if(!t)root.append(el('h2','区块交易'))
   }else{
     const metric=(name,value)=>el('div',name,el('b',value))
@@ -50,7 +50,7 @@ function chain(root,p){
       root.append(el('article',p.Address,el('b','余额 '+p.Balance+'　Nonce '+p.Nonce),wallet('send/'+hash(p.Address)+'?shard='+s,'向该地址转账 →')),el('small','按地址查询。全零结果不能证明账户存在。'))
     }else{
       root.append(el('h2','近期区块'))
-      for(const row of p.Blocks??[])root.append(el('article',detail('block',row.ID,s,'#'+row.Height+'　'+row.ID),'　'+(row.Txs?.length??0)+' 笔'))
+      for(const row of p.Blocks??[])root.append(el('article',detail('block',row.ID,s,'#'+row.Height+'　'+row.ID),'　'+row.TxCount+' 笔'))
     }
     root.append(el('h2','近期交易'),el('small','回查高度 '+p.Low+' 至 '+p.Head+'，最多 '+(p.Address?4096:512)+' 块。'+(p.Partial?'读取中断，仅显示部分结果。':'')))
   }
@@ -122,7 +122,7 @@ export function renderExplorer(text,path){
   })
   const url=new URL(path,location.origin)
   const isContract=url.pathname==='/contracts'
-  if(Version!==1||Kind!==(isContract?'contracts':'page')||!p.Title||p.Shard!==(url.searchParams.get('shard')??'1')||!/^[1-9]\d*$/.test(p.Shard))throw Error('Unexpected Explorer response')
+  if(Version!==2||Kind!==(isContract?'contracts':'page')||!p.Title||p.Shard!==(url.searchParams.get('shard')??'1')||!/^[1-9]\d*$/.test(p.Shard))throw Error('Unexpected Explorer response')
   const root=document.createDocumentFragment()
   const nav=el('p','当前分片 '+p.Shard)
   for(const id of p.IDs??[])if(id!==p.Shard&&/^[1-9]\d*$/.test(id))nav.append('　',link('#explorer/?shard='+id,'切换到分片 '+id))

@@ -2,18 +2,14 @@ package main
 
 import (
 	"context"
-	"crypto/rand"
-	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
 	"strings"
-	"time"
 
 	"github.com/lengzhao/GoChainKit/cap/asset"
-	query "github.com/lengzhao/GoChainKit/cap/query/account"
 	"github.com/lengzhao/GoChainKit/model/account"
 	wallet "github.com/lengzhao/GoChainKit/wallet/account"
 	kit "github.com/lengzhao/WalletKit/chains/gochainkit"
@@ -59,26 +55,12 @@ func (s *server) contract(ctx context.Context, m metadata, pub []byte, q contrac
 	if (q.Op == "DEPLOY" && len(q.Code) > 2*account.MaxCodeBytes) || (q.Op == "PUBLISH" && len(q.Source) > account.MaxCodeBytes) {
 		return nil, fmt.Errorf("%s payload exceeds %d bytes", q.Op, account.MaxCodeBytes)
 	}
-	p, e := s.gw.SigningPlatform(ctx, q.Shard)
+	prep, e := native.PrepareAccount(ctx, s.gw, q.Shard, pub)
 	if e != nil {
 		return nil, e
 	}
-	sh, ok := p.Shard(q.Shard)
-	if !ok {
-		return nil, errors.New("missing shard")
-	}
-	addr, e := wallet.SPCAddress(pub)
-	if e != nil {
-		return nil, e
-	}
-	state, e := s.gw.Account(ctx, q.Shard, addr)
-	if e != nil {
-		return nil, e
-	}
-	if state.Nonce == ^uint64(0) {
-		return nil, errors.New("nonce exhausted")
-	}
-	tx := account.Transaction{Shard: account.ShardID(q.Shard), Nonce: state.Nonce + 1, PublicKey: pub}
+	p, tx := prep.Platform, &prep.Tx
+	sh, _ := p.Shard(q.Shard)
 	var snapshot *kit.Contract
 	var raw *rawSnapshot
 	if q.Allowance != "" {
@@ -117,19 +99,18 @@ func (s *server) contract(ctx context.Context, m metadata, pub []byte, q contrac
 		}
 		tx.Call = account.Call{Contract: target, Method: call.Method, Args: call.Args, GasLimit: call.GasLimit}
 	case "PUBLISH":
-		if q.Compiler == "" && q.Runtime == "" {
-			q.Compiler = fmt.Sprintf("%x", sha256.Sum256([]byte("gck/source/compiler/v1")))
-			q.Runtime = fmt.Sprintf("%x", sha256.Sum256([]byte("gck/source/runtime/v1")))
-		}
-		compiler, err := kit.ParseAddress(q.Compiler)
+		cfg, err := account.PublicationConfig(sh.Publication)
 		if err != nil {
 			return nil, err
 		}
-		runtime, err := kit.ParseAddress(q.Runtime)
-		if err != nil {
-			return nil, err
+		if (q.Compiler != "" && q.Compiler != fmt.Sprintf("%x", cfg.Compiler)) || (q.Runtime != "" && q.Runtime != fmt.Sprintf("%x", cfg.Runtime)) {
+			return nil, errors.New("publication profile mismatch")
 		}
-		tx.Call, e = account.PublishCall([]byte(q.Source), compiler, runtime, q.Gas)
+		minimum, err := cfg.PublishGas(uint64(len(q.Source)))
+		if err != nil || q.Gas < minimum {
+			return nil, errors.New("invalid source size or insufficient publish gas")
+		}
+		tx.Call, e = account.PublishCall([]byte(q.Source), cfg.Compiler, cfg.Runtime, q.Gas)
 		if e != nil {
 			return nil, e
 		}
@@ -140,24 +121,16 @@ func (s *server) contract(ctx context.Context, m metadata, pub []byte, q contrac
 		}
 		tx.Call = account.DeployCall(code, q.Gas)
 	}
-	pay, review, e := quoteSnapshot(p, tx, snapshot, raw)
+	pay, review, e := quoteSnapshot(prep, snapshot, raw)
 	if e != nil {
 		return nil, e
 	}
-	total, e := asset.ParseCoins(pay.Value)
-	if e != nil || state.Balance.Less(total) {
-		return nil, errors.New("insufficient balance including fee")
-	}
-	id := "pay/" + rand.Text()
-	s.save(id, pending{expires: time.Now().Add(2 * time.Minute), meta: m, payment: pay})
-	return object{"id": id, "review": review, "payment": native.PaymentRequest(pay, m.ID)}, nil
+	return s.savePayment(m, pay, object{"review": review}), nil
 }
 
-func quoteContract(p *query.Platform, tx account.Transaction, c *kit.Contract) (wallet.SPCPayment, string, error) {
-	return quoteSnapshot(p, tx, c, nil)
-}
-func quoteSnapshot(p *query.Platform, tx account.Transaction, c *kit.Contract, raw *rawSnapshot) (wallet.SPCPayment, string, error) {
-	pay, e := wallet.PrepareSPCTransaction(p, tx)
+func quoteSnapshot(prep native.Preparation, c *kit.Contract, raw *rawSnapshot) (wallet.SPCPayment, string, error) {
+	p := prep.Platform
+	pay, e := prep.Freeze()
 	if e != nil {
 		return wallet.SPCPayment{}, "", e
 	}
@@ -174,10 +147,6 @@ func quoteSnapshot(p *query.Platform, tx account.Transaction, c *kit.Contract, r
 	}
 	if e != nil {
 		return wallet.SPCPayment{}, "", e
-	}
-	total, e := final.Allowance.Add(final.MaxFee)
-	if e != nil || pay.Currency != "GCK" || pay.Value != total.Coins() {
-		return wallet.SPCPayment{}, "", errors.New("incompatible contract display")
 	}
 	sh, _ := p.Shard(*final.Shard)
 	return pay, fmt.Sprintf("%s\nNetwork %q\nPlatform %s\nGenesis %s\n%s", pay.PayeeName, sh.Network, p.Platform, sh.Chain, review), nil

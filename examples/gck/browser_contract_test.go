@@ -119,7 +119,7 @@ func runChromeRoute(t *testing.T, title, script, route string) {
 			if shard == "" {
 				shard = "1"
 			}
-			data := map[string]any{"Shard": shard, "Title": r.URL.RequestURI(), "IDs": []string{"1", "2"}, "Blocks": []any{map[string]any{"ID": id, "Height": 1}}}
+			data := map[string]any{"Shard": shard, "Title": r.URL.RequestURI(), "IDs": []string{"1", "2"}, "Blocks": []any{map[string]any{"ID": id, "Height": 1, "TxCount": 17}}}
 			kind := "page"
 			if r.URL.Path == "/explorer/contracts" {
 				kind = "contracts"
@@ -142,7 +142,7 @@ func runChromeRoute(t *testing.T, title, script, route string) {
 				data["Address"] = fmt.Sprintf("%064d", 2)
 			}
 			w.Header().Set("Content-Type", "application/json")
-			json.NewEncoder(w).Encode(map[string]any{"Version": 1, "Kind": kind, "Data": data})
+			json.NewEncoder(w).Encode(map[string]any{"Version": 2, "Kind": kind, "Data": data})
 			return
 		}
 		if r.URL.Path == "/explorer.mjs" {
@@ -260,6 +260,7 @@ const root=$("chain").shadowRoot
 const waitFor=async check=>{for(let i=0;i<100;i++){if(check())return;await new Promise(r=>setTimeout(r,10))}document.title="timeout "+location.hash+" "+root.textContent.slice(-70);throw Error("timeout")}
 await waitFor(()=>root.querySelector('h1'))
 if(!$("wallet").hidden||document.querySelector("iframe")||root.querySelector("header"))throw Error("home")
+if(!root.textContent.includes("17 笔"))throw Error("missing block count")
 root.querySelector('[name=q]').value="42"
 root.querySelector("form").requestSubmit()
 await waitFor(()=>root.querySelector("h1")?.textContent==="/explorer/search?shard=1&q=42")
@@ -422,7 +423,7 @@ await wait(()=>late)
 location.hash="#explorer/contracts?shard=2"
 await wait(()=>root.querySelector("h1")?.textContent==="/explorer/contracts?shard=2")
 if(!signal.aborted)throw Error("old page still active")
-late(Response.json({Version:1,Kind:"page",Data:{Title:"old block",Shard:"2"}}))
+late(Response.json({Version:2,Kind:"page",Data:{Title:"old block",Shard:"2"}}))
 await new Promise(r=>setTimeout(r,20))
 if(root.querySelector("h1").textContent==="/explorer/contracts?shard=2")document.title="PASS bound preview"
 `, "/#wallet?shard=2")

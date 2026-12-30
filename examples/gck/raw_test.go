@@ -14,6 +14,7 @@ import (
 	"sync/atomic"
 	"testing"
 
+	"github.com/lengzhao/GoChainKit/cap/asset"
 	"github.com/lengzhao/GoChainKit/client/gateway"
 	"github.com/lengzhao/GoChainKit/common/wirecodec"
 	"github.com/lengzhao/GoChainKit/contract/artifact"
@@ -214,12 +215,12 @@ func TestRawRelay(t *testing.T) {
 	tx := account.Transaction{Shard: account.ShardID(1), PublicKey: pub, Nonce: 2, Call: snap.call}
 	tx.Args = bytes.Clone(tx.Args)
 	tx.Args[len(tx.Args)-1] ^= 1
-	if _, _, e = quoteSnapshot(p, tx, nil, snap); e == nil {
+	if _, _, e = quoteSnapshot(native.Preparation{Platform: p, Tx: tx, Balance: asset.Units(100000000)}, nil, snap); e == nil {
 		t.Fatal("changed args")
 	}
 	tx.Call = snap.call
 	snap.function.View = true
-	if _, _, e = quoteSnapshot(p, tx, nil, snap); e == nil {
+	if _, _, e = quoteSnapshot(native.Preparation{Platform: p, Tx: tx, Balance: asset.Units(100000000)}, nil, snap); e == nil {
 		t.Fatal("view")
 	}
 	b := prepare(q)

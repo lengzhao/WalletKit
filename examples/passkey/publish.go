@@ -1,7 +1,6 @@
 package main
 
 import (
-	"crypto/sha256"
 	"errors"
 	"net/http"
 	"strings"
@@ -9,11 +8,6 @@ import (
 	"github.com/lengzhao/GoChainKit/model/account"
 	"github.com/lengzhao/WalletKit/chains/gochainkit"
 )
-
-// Mirrors the G07 shard account profile. Settlement always uses the on-chain window.
-func publicationProfile() account.SourceConfig {
-	return account.SourceConfig{Compiler: sha256.Sum256([]byte("gck/source/compiler/v1")), Runtime: sha256.Sum256([]byte("gck/source/runtime/v1")), BaseGas: 100, ByteGas: 2, StoreByteGas: 1, CompileGas: 500, MaxSourceBytes: 8192}
-}
 
 func (s *server) publicationStatus(r *http.Request, shard uint64, id string, receipt gochainkit.Receipt, out map[string]any) error {
 	rec := receipt.Contract

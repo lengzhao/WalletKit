@@ -207,7 +207,11 @@ func (s *server) prepareOnline(ctx context.Context, req txRequest) (gochainkit.T
 			return t, nil, err
 		}
 	} else if req.Source != "" {
-		t, err = p.BuildPublish(req.Shard, t.Nonce, []byte(req.Source), publicationProfile())
+		cfg, e := p.PublicationConfig(req.Shard)
+		if e != nil {
+			return t, nil, e
+		}
+		t, err = p.BuildPublish(req.Shard, t.Nonce, []byte(req.Source), cfg)
 		if err == nil {
 			err = s.gateway.CheckPublication(ctx, t)
 		}

@@ -64,7 +64,7 @@ func TestContractPreview(t *testing.T) {
 			if test.c != nil {
 				tx.Allowance = asset.Units(42)
 			}
-			pay, review, e := quoteContract(&platform, tx, test.c)
+			pay, review, e := quoteSnapshot(native.Preparation{Platform: &platform, Tx: tx, Balance: asset.Units(1000000)}, test.c, nil)
 			if e != nil {
 				t.Fatal(e)
 			}
@@ -76,7 +76,7 @@ func TestContractPreview(t *testing.T) {
 			original := bytes.Clone(tx.Args)
 			tx.Args[0] ^= 1
 			if test.c != nil {
-				if _, _, err := quoteContract(&platform, tx, test.c); err == nil {
+				if _, _, err := quoteSnapshot(native.Preparation{Platform: &platform, Tx: tx, Balance: asset.Units(1000000)}, test.c, nil); err == nil {
 					t.Fatal("accepted corrupted args")
 				}
 			}
@@ -240,5 +240,60 @@ func TestBodyLimits(t *testing.T) {
 			}
 			raw = append(raw, ' ')
 		}
+	}
+}
+
+func TestNativePublishPreparation(t *testing.T) {
+	t.Setenv("GCK_DEV_SPC", "1/PUBLISH")
+	a := virtualauthn.New("localhost", origin)
+	pub, _ := a.Key.PublicKey.Bytes()
+	profile := account.PublicationProfile(30)
+	foreign := *profile
+	foreign.ByteGas++
+	for _, tc := range []struct {
+		name    string
+		profile *query.PublicationProfile
+		gas     uint64
+		balance string
+	}{
+		{"valid", profile, 100000, "1000000"},
+		{"disabled", nil, 100000, "1000000"},
+		{"foreign gas", &foreign, 100000, "1000000"},
+		{"below minimum", profile, 1, "1000000"},
+		{"insufficient funds", profile, 100000, "1"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			h := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				switch r.URL.Path {
+				case "/v1/shards":
+					json.NewEncoder(w).Encode(object{"shardCount": 1, "shards": []object{{"id": 1, "network": "root", "chain": "01", "reachable": true, "publication": tc.profile}}})
+				case "/v1/fees":
+					fmt.Fprint(w, `{"fees":{"gasPrice":"1"}}`)
+				default:
+					w.Header().Set("X-Shard", "1")
+					fmt.Fprintf(w, `{"address":%q,"nonce":"3","balance":%q}`, r.URL.Path[strings.LastIndex(r.URL.Path, "/")+1:], tc.balance)
+				}
+			}))
+			defer h.Close()
+			s := newServer()
+			s.gw.BaseURL = h.URL
+			input := contractInput{Shard: 1, Op: "PUBLISH", Gas: tc.gas, Source: "package contract"}
+			out, err := s.contract(t.Context(), metadata{ID: a.ID}, pub, input)
+			if tc.name != "valid" {
+				if err == nil || len(s.requests) != 0 {
+					t.Fatalf("invalid publish staged: %v", err)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			pay := s.requests[out.(object)["id"].(string)].payment
+			tx := pay.Transaction()
+			p, err := account.DecodePublish(tx.Args)
+			if err != nil || p.Compiler != profile.Compiler || p.Runtime != profile.Runtime || tx.Nonce != 4 || pay.Value != pay.Fee.Coins() {
+				t.Fatalf("unexpected publish: %v nonce=%d value=%s fee=%s", err, tx.Nonce, pay.Value, pay.Fee.Coins())
+			}
+		})
 	}
 }
