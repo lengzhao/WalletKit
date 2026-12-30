@@ -96,7 +96,7 @@ scripts/gochainkit-e2e.sh                       # 真实节点：克隆 go.mod �
 | passkey 批准的 shard 0 转账 | 确认并取得回执；片 0 余额 −71（费用 1）；再用一次同一批准返回 `ErrUnauthorized` |
 | 0→1 跨片 30 | 片 0 确认，回执信封与交易绑定；片 0 余额 −33（费用 3），nonce +1；目的链到账不判定 |
 
-CI 的 `test` 任务通过 `scripts/check.sh` 检查所有 Go 模块。`gochainkit` 任务单独运行双片脚本并上传证据。
+CI 通过 `scripts/check.sh static` 和 `scripts/check.sh test` 检查所有 Go 模块。`gochainkit` 任务单独运行双片脚本并上传证据。
 
 ## 跨片到账与终局
 

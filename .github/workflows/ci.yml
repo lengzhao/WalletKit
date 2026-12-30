@@ -12,7 +12,10 @@ jobs:
           go-version: stable
           cache: false
       - run: go install honnef.co/go/tools/cmd/staticcheck@v0.8.2
-      - run: scripts/check.sh --static-only
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: scripts/check.sh static
   test:
     runs-on: ubuntu-latest
     steps:
@@ -21,14 +24,10 @@ jobs:
         with:
           go-version: stable
           cache: false
-      - run: test -z "$(gofmt -l .)"
       - uses: actions/setup-node@v4
         with:
           node-version: 22
-      - run: scripts/check.sh
-      - run: go run ./examples/transfer
-      - run: node --test examples/passkey/online-ui.test.cjs
-      - run: node --test examples/gck/vault.test.mjs
+      - run: scripts/check.sh test
 
   # Browser regression for examples/passkey/index.html in real headless Chrome
   # (virtual authenticator, SPC auto-accept/cancel). SPC is unavailable on

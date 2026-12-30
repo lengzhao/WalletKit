@@ -8,11 +8,11 @@
 
 ## 运行离线示例
 
-使用 Go 1.26.1+，完整测试另需 Node 22+，在仓库根目录执行
+使用 Go 1.26.1+，完整检查另需 Node 22+ 和 Staticcheck v0.8.2，在仓库根目录执行
 
 ```sh
 go run ./examples/transfer
-scripts/check.sh                          # 自动发现 Go 模块，校验依赖、vet 和竞态测试
+scripts/check.sh                          # 默认 all，可单独运行 static 或 test
 (cd examples/passkey && go run .)         # 浏览器打开 http://localhost:8080：Passkey / SPC 演练（独立模块）
 ```
 
