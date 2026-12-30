@@ -7,11 +7,16 @@ while IFS= read -r file; do
   (
     cd "${file%/*}"
     echo "Checking $file"
+    if [[ ${1:-} == --static-only ]]; then
+      staticcheck ./...
+      exit 0
+    fi
     go mod verify
     go vet ./...
     go test -race -count=1 ./...
   )
 done <<< "$modules"
+if [[ ${1:-} == --static-only ]]; then exit 0; fi
 
 # Offline signing must not pull in transport or browser authorization.
 deps=$(cd chains/gochainkit && go list -deps .)

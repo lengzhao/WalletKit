@@ -58,7 +58,7 @@ func TestOnlineWallet(t *testing.T) {
 		mu.Lock()
 		defer mu.Unlock()
 		if down {
-			http.Error(w, "test node offline", 503)
+			http.Error(w, "test node offline", http.StatusServiceUnavailable)
 			return
 		}
 		switch {
@@ -82,7 +82,7 @@ func TestOnlineWallet(t *testing.T) {
 			reply(w, gckgw.AccountState{Address: parts[len(parts)-1], Balance: balances[s], Nonce: nonces[s]})
 		case r.Method == "POST" && r.URL.Path == "/v1/transactions":
 			if rejectSubmit {
-				http.Error(w, "submission response unavailable", 503)
+				http.Error(w, "submission response unavailable", http.StatusServiceUnavailable)
 				return
 			}
 			var in struct{ Data string }

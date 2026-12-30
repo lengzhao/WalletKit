@@ -10,7 +10,6 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/lengzhao/GoChainKit/cap/asset"
 	assetcap "github.com/lengzhao/GoChainKit/cap/asset"
 	keycap "github.com/lengzhao/GoChainKit/cap/keystore"
 	shardcap "github.com/lengzhao/GoChainKit/cap/shard"
@@ -35,7 +34,7 @@ type net struct {
 	engines []*account.Engine
 }
 
-var fees = []account.FeeRule{{GasPrice: asset.Units(1)}, {GasPrice: asset.Units(2)}}
+var fees = []account.FeeRule{{GasPrice: assetcap.Units(1)}, {GasPrice: assetcap.Units(2)}}
 
 func newNet(t *testing.T) *net {
 	t.Helper()
@@ -318,7 +317,7 @@ func TestCheckCrossShardReceipt(t *testing.T) {
 	id, _ := hex.DecodeString(signed.ID)
 	from, _ := gochainkit.ParseAddress(a.Address)
 	env := func(mod func(*shardcap.Envelope, *shardcap.Transfer)) gochainkit.Receipt {
-		pay := shardcap.Transfer{From: from, To: bob(), Amount: asset.Units(50)}
+		pay := shardcap.Transfer{From: from, To: bob(), Amount: assetcap.Units(50)}
 		m := shardcap.Envelope{Version: shardcap.EnvelopeVersion, Origin: 2, Dst: 1, NextHop: 1}
 		copy(m.OriginTx[:], id)
 		mod(&m, &pay)
@@ -333,7 +332,7 @@ func TestCheckCrossShardReceipt(t *testing.T) {
 		"other origin":   env(func(m *shardcap.Envelope, _ *shardcap.Transfer) { m.Origin = 1 }),
 		"other tx":       env(func(m *shardcap.Envelope, _ *shardcap.Transfer) { m.OriginTx[0] ^= 1 }),
 		"other dst":      env(func(m *shardcap.Envelope, _ *shardcap.Transfer) { m.Dst = 0 }),
-		"other amount":   env(func(_ *shardcap.Envelope, p *shardcap.Transfer) { p.Amount = asset.Units(49) }),
+		"other amount":   env(func(_ *shardcap.Envelope, p *shardcap.Transfer) { p.Amount = assetcap.Units(49) }),
 		"other receiver": env(func(_ *shardcap.Envelope, p *shardcap.Transfer) { p.To[0] ^= 1 }),
 	} {
 		if err := gochainkit.CheckReceipt(signed, r); err == nil {

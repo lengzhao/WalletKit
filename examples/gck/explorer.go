@@ -22,7 +22,7 @@ func serveExplorer(w http.ResponseWriter, r *http.Request) {
 	var body io.Reader
 	if r.Method != "GET" {
 		if r.Method != "POST" || path != "/contracts" || r.Header.Get("Origin") != origin || !strings.HasPrefix(r.Header.Get("Content-Type"), "application/x-www-form-urlencoded") {
-			http.Error(w, "invalid explorer request", 403)
+			http.Error(w, "invalid explorer request", http.StatusForbidden)
 			return
 		}
 		body = http.MaxBytesReader(w, r.Body, 256<<10)
@@ -42,7 +42,7 @@ func serveExplorer(w http.ResponseWriter, r *http.Request) {
 	}
 	resp, err := explorerHTTP.Do(req)
 	if err != nil {
-		http.Error(w, "Explorer unavailable", 502)
+		http.Error(w, "Explorer unavailable", http.StatusBadGateway)
 		return
 	}
 	defer resp.Body.Close()

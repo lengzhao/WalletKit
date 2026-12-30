@@ -203,3 +203,25 @@ func TestMemoryClose(t *testing.T) {
 		t.Fatal("closed store returned key")
 	}
 }
+
+func TestReopenPreservesOriginalKey(t *testing.T) {
+	cfg := FileConfig{Directory: filepath.Join(t.TempDir(), "keys")}
+	open := func() *EncryptedFile {
+		s, err := NewEncryptedFile(cfg, secret("test only"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return s
+	}
+	ctx := t.Context()
+	if err := open().Create(ctx, "node", []byte("original")); err != nil {
+		t.Fatal(err)
+	}
+	if err := open().Create(ctx, "node", []byte("replacement")); !errors.Is(err, cap.ErrExists) {
+		t.Fatalf("duplicate: %v", err)
+	}
+	got, err := open().Get(ctx, "node")
+	if err != nil || string(got) != "original" {
+		t.Fatalf("original key not preserved: %v", err)
+	}
+}

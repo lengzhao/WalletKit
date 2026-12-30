@@ -594,3 +594,33 @@ func mustAuthorize(t *testing.T, e *env, a *virtualauthn.Authenticator, intent p
 	}
 	return auth
 }
+
+type unavailableSigner struct{ err error }
+
+func (s unavailableSigner) Sign(context.Context, []byte) ([]byte, error) { return nil, s.err }
+
+// An ambiguous signing failure must not make a consumed approval reusable.
+func TestGuardConsumesBeforeSignerFailure(t *testing.T) {
+	e := newEnv(t)
+	dev := virtualauthn.New(rpID, origin)
+	if err := e.register(dev, nil); err != nil {
+		t.Fatal(err)
+	}
+	signer, pub, err := ed25519mem.New()
+	if err != nil {
+		t.Fatal(err)
+	}
+	acct := account{ChainID: "demo-1", Address: hex.EncodeToString(pub), Key: pub}
+	tx := transfer{To: "bob", Amount: 10, Nonce: 1}
+	auth, err := e.authorize(dev, intentFor(t, acct, tx))
+	if err != nil {
+		t.Fatal(err)
+	}
+	offline := errors.New("signer offline")
+	_, err = walletkit.Sign(e.ctx, chain{}, acct, tx, passkey.Guard(unavailableSigner{offline}, auth))
+	if !errors.Is(err, offline) {
+		t.Fatalf("signer error: %v", err)
+	}
+	_, err = walletkit.Sign(e.ctx, chain{}, acct, tx, passkey.Guard(signer, auth))
+	wantUnauthorized(t, err)
+}

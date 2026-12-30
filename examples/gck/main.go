@@ -263,7 +263,7 @@ func (s *server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if r.Method != "POST" || r.Header.Get("Origin") != origin || r.Header.Get("Content-Type") != "application/json" {
-		http.Error(w, "origin or type", 403)
+		http.Error(w, "origin or type", http.StatusForbidden)
 		return
 	}
 	limit := defaultBodyBytes
