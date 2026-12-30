@@ -119,3 +119,34 @@ func TestTransferTracking(t *testing.T) {
 		})
 	}
 }
+
+func TestResolveBindsChainAndWire(t *testing.T) {
+	n, a, signer := setup(t)
+	tx := transfer(1, 1, 2)
+	s, err := gck.Sign(t.Context(), n.p, a, tx, signer)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.Amount = 999
+	s.ID = strings.ToUpper(s.ID)
+	got, err := s.Resolve(n.p)
+	if err != nil || got.Amount != tx.Amount || got.Kind != tx.Kind {
+		t.Fatal(got, err)
+	}
+	other := *n.p
+	other.Shards = append([]gck.Shard(nil), n.p.Shards...)
+	other.Shards[0].Chain = strings.Repeat("af", 32)
+	for _, p := range []*gck.Platform{nil, &other} {
+		if _, err := s.Resolve(p); err == nil {
+			t.Fatal("accepted wrong platform")
+		}
+	}
+	for _, change := range []func(*gck.Signed){
+		func(s *gck.Signed) { s.Shard = 0 }, func(s *gck.Signed) { s.Shard = 2 }, func(s *gck.Signed) { s.ID = "" }, func(s *gck.Signed) { s.Data = "!" }} {
+		altered := s
+		change(&altered)
+		if _, err := altered.Resolve(n.p); err == nil {
+			t.Fatal("accepted inconsistent submission")
+		}
+	}
+}

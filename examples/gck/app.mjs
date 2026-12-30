@@ -26,8 +26,8 @@ function credentialJSON(c) {
 }
 const show = (id,value) => $(id).textContent=value
 let token, pending, busy=false
-async function api(op,body={},contractJSON){
-  const res=await fetch('/'+op,{method:'POST',headers:{'Content-Type':'application/json'},body:contractJSON===undefined?JSON.stringify({token,...body}):`{"token":${JSON.stringify(token)},"contract":${contractJSON}}`})
+async function api(op,body={},{contractJSON,signal}={}){
+  const res=await fetch('/'+op,{signal,method:'POST',headers:{'Content-Type':'application/json'},body:contractJSON===undefined?JSON.stringify({token,...body}):`{"token":${JSON.stringify(token)},"contract":${contractJSON}}`})
   if(!res.ok) throw Error(await res.text())
   return res.json()
 }
@@ -89,7 +89,7 @@ for(const id of ['create','restore'])action(id,async()=>{
   }
   token=user.token
   show('address',user.address)
-  if(browser)navigation($('payShard').value)
+  if(browser)navigation()
   $('entry').hidden=true
   $('home').hidden=false
   const balance=await refresh().catch(()=>null)
@@ -112,7 +112,7 @@ function submitted(a,shard=1){
   return '网关状态 '+a.status+'，请稍后查回执和余额'
 }
 action('fund',async()=>{
-  const shard=positive('payShard')
+  const shard=executionShard()
   return submitted(await api('faucet',{shard}),shard)
 })
 action('receipt',()=>{
@@ -127,55 +127,77 @@ function invalidate(){
   show('summary','')
   if(old)return api('cancel',{id:old.id}).catch(()=>{})
 }
-let balanceVersion=0
+// Each read stream owns its cancellation signal. A late response may
+// still resolve after abort, so check the signal before painting.
+function latestRequest(){
+  let controller
+  return {
+    cancel(){controller?.abort()},
+    begin(){
+      controller?.abort()
+      controller=new AbortController()
+      return controller.signal
+    }
+  }
+}
+const balances=latestRequest(), receipts=latestRequest()
+let currentShard='1'
 function validShard(id){
   return /^[1-9]\d*$/.test(id)&&Number.isSafeInteger(Number(id))
 }
-function publicLinks(suffix){
-  $('overviewNav').href=document.querySelector('.brand').href='#explorer/'+suffix
-  $('contractsNav').href='#explorer/contracts'+suffix
+function executionShard(){
+  if(!validShard(currentShard))throw Error('请输入有效的正整数片号')
+  return Number(currentShard)
 }
-function navigation(id){
-  const valid=validShard(id)
-  $('historyLink').hidden=!valid
-  if(!valid)return
-  const suffix=id==='1'?'':'?shard='+id
-  $('historyLink').href='#explorer/address/'+$('address').textContent+suffix
-  publicLinks(suffix)
+function suffix(id){return id==='1'?'':'?shard='+id}
+function publicLinks(id){
+  $('overviewNav').href=document.querySelector('.brand').href='#explorer/'+suffix(id)
+  $('contractsNav').href='#explorer/contracts'+suffix(id)
+}
+function navigation(){
+  const id=currentShard
+  $('historyLink').hidden=!validShard(id)
+  if(!validShard(id))return
+  $('historyLink').href='#explorer/address/'+$('address').textContent+suffix(id)
+  publicLinks(id)
   $('catalogNav').href=$('contractsNav').hash
-  $('walletNav').href='#wallet'+suffix
+  $('walletNav').href='#wallet'+suffix(id)
 }
-function switchShard(id){
-  if($('payShard').value!==id){
-    $('amount').value=''
-    $('payShard').value=id
-    $('payShard').oninput()
+function clearReceipt(){
+  receipts.cancel()
+  $('receiptContract').hidden=true
+  $('detailLink').hidden=true
+  show('result','')
+}
+// URL navigation and direct wallet edits share one transition. A receipt
+// lookup keeps its own transaction shard, independent of the current account.
+function selectShard(id,writeURL=false){
+  const changed=currentShard!==id
+  currentShard=id
+  $('payShard').value=id
+  if(browser){
+    navigation()
+    if(writeURL&&validShard(id))history.replaceState(null,'',$('walletNav').hash)
   }
-  navigation(id)
-}
-$('payShard').oninput=()=>{
-  balanceVersion++
+  if(!changed)return
+  balances.cancel()
   show('balance','—')
   $('balance').title=''
   show('network','请刷新当前分片余额')
   const cancelled=invalidate()
   if(browser){
     stage()
-    const id=$('payShard').value.trim()
-    navigation(id)
+    $('amount').value=''
     $('tx').value=''
     $('receiptShard').value=id
-    $('receiptShard').oninput()
-    if($('shard').value!==id){
-      $('shard').value=id
-      $('target').value=''
-      resetForm()
-    }
-    if(location.hash.startsWith('#wallet')&&!$('historyLink').hidden)
-      history.replaceState(null,'',$('walletNav').hash)
+    clearReceipt()
+    $('target').value=''
+    resetForm()
+    if(token&&validShard(id))void refresh().catch(()=>show('network','余额暂不可用，请刷新'))
   }
   return cancelled
 }
+$('payShard').oninput=()=>selectShard($('payShard').value.trim(),true)
 $('to').oninput=$('amount').oninput=invalidate
 action('cancel',async()=>{await invalidate();return '已取消，未签名'})
 export function coins(raw){
@@ -200,7 +222,7 @@ action('prepare',async()=>{
   await invalidate()
   const to=$('to').value.trim(),raw=units($('amount').value),amount=coins(String(raw))
   if(!/^[a-f0-9]{64}$/.test(to))throw Error('收款地址应为 64 位小写十六进制字符')
-  const shard=positive('payShard')
+  const shard=executionShard()
   const b=await api('prepare',{to,amount,shard})
   if(b.shard!==shard)throw Error('签名分片不一致')
   if(b.payment.payeeName!==to||b.payment.total.currency!=='GCK'||b.payment.total.value!==amount)throw Error('交易内容不一致')
@@ -238,7 +260,7 @@ async function previewContract(){
   })
   if(!Number.isSafeInteger(input.Shard)||input.Shard<=0||!Number.isSafeInteger(input.Gas)||input.Gas<=0)
     throw Error('无效片号或 Gas')
-  const b=await api('prepare',{},draft)
+  const b=await api('prepare',{},{contractJSON:draft})
   const r=b.payment
   try{
     if(!b.review || !b.review.startsWith(r.payeeName+'\n') ||
@@ -261,7 +283,7 @@ action('confirm',async()=>{
   let response, sent=false
   try{
     if(!globalThis.PaymentRequest)throw Error(unsupported)
-    if(draft!==undefined ? $('contract').value!==draft : positive('payShard')!==shard||$('to').value.trim()!==r.payeeName||coins(String(units($('amount').value)))!==r.total.value)throw Error('输入已改变')
+    if(draft!==undefined ? $('contract').value!==draft : executionShard()!==shard||$('to').value.trim()!==r.payeeName||coins(String(units($('amount').value)))!==r.total.value)throw Error('输入已改变')
     const data={credentialIds:r.credentialIds.map(b64u.dec),challenge:b64u.dec(r.challenge),rpId:r.rpId,instrument:r.instrument,timeout:r.timeout,payeeName:r.payeeName}
     const pr=new PaymentRequest([{supportedMethods:'secure-payment-confirmation',data}],{total:{label:'Total',amount:r.total}})
     if(pr.canMakePayment && !await pr.canMakePayment())throw Error(unsupported)
@@ -302,11 +324,13 @@ function stage(){
   }
 }
 async function refresh(){
-  const current=++balanceVersion
-  const shard=positive('payShard')
-  const b=await api('balance',{shard})
-  if(current!==balanceVersion)return
-  if(positive('payShard')!==shard||b.shard!==shard)throw Error('余额分片不一致')
+  const signal=balances.begin()
+  const shard=executionShard()
+  let b
+  try{b=await api('balance',{shard},{signal})}
+  catch(e){if(signal.aborted)return;throw e}
+  if(signal.aborted)return
+  if(executionShard()!==shard||b.shard!==shard)throw Error('余额分片不一致')
   const exact=coins(b.balance)+' GCK'
   show('balance',balanceText(b.balance))
   $('balance').title=exact
@@ -357,11 +381,11 @@ function renderLibrary(item){
   }
 }
 function openContract(shard,target,raw){
+  selectShard(String(shard),true)
   panel('contract')
   mode('CALL')
   rawID=raw||''
   $('target').value=target
-  $('shard').value=String(shard)
   $('loadContract').click()
 }
 function fields(){
@@ -387,7 +411,7 @@ async function loadContract(){
   resetForm()
   rawID=raw
   const target=$('target').value.trim().toLowerCase().replace(/^contract_/,'')
-  const shard=positive('shard')
+  const shard=executionShard()
   if(!hex64.test(target))throw Error('请检查合约地址')
   const info=await api('inspect',{contract:{Shard:shard,Target:target,RawDeployID:raw}})
   snapshot={...info,shard,target,raw}
@@ -423,7 +447,7 @@ export async function deploymentBytes(file){
   return new Uint8Array(await blob.arrayBuffer())
 }
 async function runMethod(){
-  const q={Op:$('mode').value,Shard:positive('shard'),Gas:positive('gas')}
+  const q={Op:$('mode').value,Shard:executionShard(),Gas:positive('gas')}
   if(q.Op==='CALL'){
     if(!snapshot||snapshot.shard!==q.Shard)throw Error('请重新导入合约')
     const f=snapshot.methods[$('method').selectedIndex]
@@ -471,12 +495,10 @@ function handoff(){
     return
   }
   if(pending||busy){show('status','请先处理当前交易，再从浏览器打开。');return}
-  switchShard(id)
-  history.replaceState(null,'',$('walletNav').hash)
+  selectShard(id,true)
   if(publish||deploy){
     panel('contract')
     mode(publish?'PUBLISH':'DEPLOY')
-    $('shard').value=id
     if(example)$('fillExample').click()
     else $(publish?'source':'codeFile').focus()
   }else if(raw)openContract(Number(id),raw[2],raw[3])
@@ -502,7 +524,7 @@ if(browser){
   action('runMethod',runMethod)
   $('method').onchange=fields
   $('mode').onchange=()=>mode($('mode').value)
-  $('shard').oninput=$('target').oninput=resetForm
+  $('target').oninput=resetForm
   $('workspace').oninput=()=>{show('answer','');if(pending)invalidate().then(stage)}
   $('source').oninput=()=>{$('sourceFile').value=''}
   $('sourceFile').onchange=async()=>{
@@ -515,9 +537,8 @@ if(browser){
   }
 }
 
-let version=0
 async function lookup(id,shard,auto=false){
-  const v=++version
+  const signal=receipts.begin()
   if(!/^[0-9a-f]{64}$/i.test(id))throw Error('请输入完整的 64 位交易 ID')
 
   if(browser){
@@ -527,17 +548,17 @@ async function lookup(id,shard,auto=false){
   }
   for(let n=0;n<(auto?30:1);n++){
     if(auto)await new Promise(resolve=>setTimeout(resolve,2000))
-    if(version!==v)return
+    if(signal.aborted)return
     let r
-    try{r=await api('receipt',{id,shard})}
+    try{r=await api('receipt',{id,shard},{signal})}
     catch(e){
-      if(version!==v)return
+      if(signal.aborted)return
       if(auto&&n<29)continue
       show('result','暂时查不到回执，请稍后再查。')
       if(!auto)throw Error('请核对交易 ID，刚提交的交易可能还在等待打包。')
       return
     }
-    if(version!==v)return
+    if(signal.aborted)return
     if(r.receipt){
       const a=r.receipt
       const local=r.localDeploy && a.status==='success' && /^contract_[0-9a-f]{64}$/.test(a.contract)
@@ -551,7 +572,7 @@ async function lookup(id,shard,auto=false){
       }
       const address=a.contract&&!r.systemContract?'\n合约地址\n'+a.contract:''
       show('result',(a.status==='success'?'执行成功':'执行状态 · '+a.status)+'\n手续费  '+coins(a.fee)+' GCK'+address)
-      if(token)await refresh().catch(()=>{if(version===v)show('balance','—')})
+      if(token)await refresh().catch(()=>{if(!signal.aborted)show('balance','—')})
       return
     }
     show('result','等待链上确认，请稍后再查。')
@@ -559,7 +580,7 @@ async function lookup(id,shard,auto=false){
 }
 if(browser){
   for(const t of tabs)$(t+'Tab').onclick=()=>panel(t)
-  $('tx').oninput=$('receiptShard').oninput=()=>{version++;$('receiptContract').hidden=true;$('detailLink').hidden=true;show('result','')}
+  $('tx').oninput=$('receiptShard').oninput=clearReceipt
   action('copy',async()=>{await navigator.clipboard.writeText($('address').textContent);return '已复制收款地址'})
 }
 
@@ -583,7 +604,7 @@ if(browser){
     article a.wallet{margin:4px 0}article a.wallet+a.wallet{background:white;color:var(--blue)}
     output{color:var(--blue)}[role=alert]{color:#963b29}
   `
-  let request
+  const pages=latestRequest()
   function message(text){
     const p=document.createElement('p')
     p.setAttribute('role','status')
@@ -591,13 +612,12 @@ if(browser){
     root.replaceChildren(style,p)
   }
   async function loadPage(path,body){
-    request?.abort()
-    const current=request=new AbortController()
+    const signal=pages.begin()
     message('正在读取链上数据…')
     try{
-      const res=await fetch('/explorer'+path,{method:body?'POST':'GET',body,signal:current.signal})
+      const res=await fetch('/explorer'+path,{method:body?'POST':'GET',body,signal})
       const page=new DOMParser().parseFromString(await res.text(),'text/html')
-      if(current.signal.aborted)return
+      if(signal.aborted)return
       if(!page.querySelector('body > h1'))throw Error('unavailable')
       // Import only public content, with local styles and navigation.
       for(const el of page.body.querySelectorAll('*')){
@@ -623,7 +643,7 @@ if(browser){
       root.replaceChildren(style,...page.body.childNodes)
       document.title=root.querySelector('h1').textContent+' · GCK Explorer'
     }catch{
-      if(current.signal.aborted)return
+      if(signal.aborted)return
       message('暂时无法读取区块浏览器，请检查服务后重试。')
       const retry=document.createElement('button')
       retry.textContent='重新加载'
@@ -646,7 +666,7 @@ if(browser){
     else location.hash=hash
   })
   function route(){
-    request?.abort()
+    pages.cancel()
     const hash=location.hash
     const wallet=/^#(wallet(?:$|\?)|send\/|contract\/|package\/|publish\/|deploy\/)/.test(hash)
     const path=hash.startsWith('#explorer/')?hash.slice(9):'/'
@@ -654,13 +674,12 @@ if(browser){
       const params=new URLSearchParams(hash.split('?')[1])
       const id=params.get('shard')??'1'
       if(validShard(id)&&params.getAll('shard').length<=1){
-        if(!busy&&!pending)switchShard(id)
+        if(!busy&&!pending)selectShard(id)
         else {
           // Public browsing must not retarget a prepared or in-flight payment.
-          const current=$('payShard').value
-          navigation(current)
+          navigation()
           if(wallet)history.replaceState(null,'',$('walletNav').hash)
-          else publicLinks(id==='1'?'':'?shard='+id)
+          else publicLinks(id)
         }
       }
     }

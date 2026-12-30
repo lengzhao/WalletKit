@@ -21,7 +21,7 @@ WalletKit 核心  ◀──  chains/gochainkit（独立 go.mod） ──▶  GoC
 
 - WalletKit 根模块不依赖 GoChainKit：`go list -m all` 在根目录不含 GoChainKit。
 - 迁移后的 GoChainKit 仅依赖 WalletKit 根模块的通用能力。链适配模块依赖两者，链节点不依赖适配模块。
-- 只有需要 GoChainKit 的应用才引入此模块。模块内 `replace github.com/lengzhao/WalletKit => ../..` 只在本仓库开发时生效；外部使用时按 `require` 的版本解析。
+- 只有需要 GoChainKit 的应用才引入此模块。正式构建按各模块 go.mod 的版本解析，联合开发时用临时 Go 工作区。
 
 ## 用法
 
@@ -31,7 +31,7 @@ gw := &gateway.Gateway{Base: "http://127.0.0.1:47999"}
 p, _ := gw.Platform(ctx)                       // 各片 ShardChainID 与费表
 // kssigner 来自 WalletKit/keystore/signer，core.ID 来自 GoChainKit/core
 ks, _ := kssigner.New[core.ID](kssigner.Config{KeyID: "account-000"}, kssigner.Deps{Store: encryptedStore})
-signer := gckks.FromProvider(ks)
+signer := gckks.Signer{S: ks}
 acct, _ := signer.Owner(ctx, p)               // 同一地址在每条链上各有独立账户
 
 tx := gochainkit.Tx{Kind: gochainkit.KindTransfer, Shard: account.ShardID(1), Nonce: n + 1, To: to, Amount: 100}

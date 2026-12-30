@@ -123,6 +123,7 @@ if(process.env.GCK_WEB!=='1'){
   assert.equal(els.confirm.disabled,true)
   assert.deepEqual(calls,['1','2','3','4'].flatMap(id=>[['/prepare',undefined],['/cancel',id]]))
   els.payShard.value='2'
+  await els.payShard.oninput()
   await click('prepare')
   assert.match(els.summary.textContent,/执行片 2/)
   els.payShard.value='1'

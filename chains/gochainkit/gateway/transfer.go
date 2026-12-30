@@ -9,7 +9,6 @@ import (
 
 	"github.com/lengzhao/GoChainKit/cap/asset"
 	"github.com/lengzhao/GoChainKit/client/gateway"
-	"github.com/lengzhao/GoChainKit/model/account"
 	gck "github.com/lengzhao/WalletKit/chains/gochainkit"
 )
 
@@ -53,30 +52,14 @@ func (g *Gateway) Track(ctx context.Context, origin uint64, id, until string, wi
 // TransferOf binds a gateway view to the signed bytes and execution chain.
 // Derive the amount and destination from the transaction, ignoring UI summaries.
 func (g *Gateway) TransferOf(ctx context.Context, p *gck.Platform, s gck.Signed) (TransferStatus, error) {
-	t, err := s.Decode()
+	t, err := s.Resolve(p)
 	if err != nil {
 		return TransferStatus{}, err
 	}
-	if p == nil || t.Kind != gck.KindXTransfer || t.Shard == nil || *t.Shard != s.Shard || t.DstShard == nil {
-		return TransferStatus{}, errors.New("gochainkit: expected a platform and signed cross-shard transfer")
+	if t.Kind != gck.KindXTransfer || t.DstShard == nil {
+		return TransferStatus{}, errors.New("gochainkit: expected a cross-shard transfer")
 	}
-	chain, err := p.Chain(s.Shard)
-	if err != nil {
-		return TransferStatus{}, err
-	}
-	wire, err := t.Transaction()
-	if err != nil {
-		return TransferStatus{}, err
-	}
-	wrapped, err := account.Wrap(wire, chain)
-	if err != nil {
-		return TransferStatus{}, err
-	}
-	id := hex.EncodeToString([]byte(wrapped.ID()))
-	if !strings.EqualFold(id, s.ID) {
-		return TransferStatus{}, errors.New("gochainkit: transaction ID does not match signed transfer")
-	}
-	v, err := g.Transfer(ctx, s.Shard, id)
+	v, err := g.Transfer(ctx, s.Shard, s.ID)
 	if err != nil {
 		return TransferStatus{}, err
 	}

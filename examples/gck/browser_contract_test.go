@@ -149,6 +149,7 @@ globalThis.fetch=async(path,opts)=>{
  }
  calls.push(path)
  if(path==="/cancel")return Response.json({})
+ if(path==="/balance")return Response.json({shard:JSON.parse(opts.body).shard,balance:"0"})
  const q=JSON.parse(opts.body).contract
  if(q.RawDeployID!==id||q.Target!==target||q.Shard!==1||q.Method!=="Relay")throw Error("selection")
  const payeeName="Relay@"+target
@@ -173,6 +174,7 @@ $("home").hidden=false
 const addr="de".repeat(32)
 const seen=[]
 globalThis.fetch=async(path,opts)=>{
+ if(path==="/balance")return Response.json({shard:JSON.parse(opts.body).shard,balance:"0"})
  const q=JSON.parse(opts.body).contract
  seen.push(path)
  if(path==="/inspect"){
@@ -292,6 +294,7 @@ token='test'
 const calls=[]
 globalThis.fetch=async (path,opts)=>{
  const q=JSON.parse(opts.body)
+ if(path==='/balance')return Response.json({shard:q.shard,balance:'0'})
  calls.push(path)
  if(path==='/cancel')return Response.json({})
  if(q.shard!==2)throw Error('wrong shard')
@@ -300,6 +303,8 @@ globalThis.fetch=async (path,opts)=>{
 $('to').value='ab'.repeat(32)
 $('amount').value='1'
 $('payShard').value='2'
+await $('payShard').oninput()
+$('amount').value='1'
 await $('prepare').onclick()
 if(!$('summary').textContent.includes('执行片 2')||$('review').hidden)throw Error('preview')
 $('payShard').value='1'
@@ -319,26 +324,65 @@ token="test"
 const id="dc".repeat(32)
 $("address").textContent=id
 $("tx").value=id
-let balanceDone,receiptDone
+let balanceDone,receiptDone,oldSignal,receiptSignal
 const original=globalThis.fetch
 globalThis.fetch=(url,opts)=>{
- if(url==="/balance")return new Promise(resolve=>balanceDone=resolve)
- if(url==="/receipt")return new Promise(resolve=>receiptDone=resolve)
+ if(url==="/balance"){
+  if(balanceDone)return Response.json({balance:"1000000000000000000",shard:JSON.parse(opts.body).shard})
+  oldSignal=opts.signal
+  return new Promise(resolve=>balanceDone=resolve)
+ }
+ if(url==="/receipt"){receiptSignal=opts.signal;return new Promise(resolve=>receiptDone=resolve)}
  return original(url,opts)
 }
 const oldBalance=refresh(),oldReceipt=lookup(id,2)
+if(oldSignal.aborted||receiptSignal.aborted)throw Error("independent reads cancelled each other")
 if($("detailLink").hash!=="#explorer/tx/"+id+"?shard=2"||$("detailLink").hidden)throw Error("receipt link")
 root.querySelector('a[href="#explorer/?shard=1"]').click()
 await waitFor(()=>$("payShard").value==="1")
+if(!oldSignal.aborted||!receiptSignal.aborted)throw Error("stale request not aborted")
 if($("tx").value||!$("detailLink").hidden||$("receiptShard").value!=="1")throw Error("stale receipt")
 location.hash="#send/"+id+"?shard=2"
 await waitFor(()=>$("to").value===id)
 balanceDone(Response.json({balance:"999",shard:2}))
 receiptDone(Response.json({receipt:{status:"success",fee:"1"}}))
 await Promise.all([oldBalance,oldReceipt])
-if($("result").textContent||$("balance").textContent!=="—"||$("amount").value||$("historyLink").hash!=="#explorer/address/"+id+"?shard=2")throw Error("stale response")
+if($("result").textContent|| $("balance").textContent!==balanceText("1000000000000000000")||$("amount").value||$("historyLink").hash!=="#explorer/address/"+id+"?shard=2")throw Error("stale response")
 location.hash="#publish/source?shard=2"
 await waitFor(()=>$("mode").value==="PUBLISH"&&location.hash==="#wallet?shard=2")
-if($("shard").value==="2"&&$("payShard").value==="2")document.title="PASS switch"
+if(executionShard()===2&&$("payShard").value==="2")document.title="PASS switch"
 `, "/#explorer/?shard=2")
+}
+
+func TestChromeShardBoundPreview(t *testing.T) {
+	runChromeRoute(t, "PASS bound preview", `
+const root=$("chain").shadowRoot
+const wait=async fn=>{for(let n=0;n<100;n++){if(fn())return;await new Promise(r=>setTimeout(r,10))}throw Error("timeout")}
+token="test"
+pending={id:"ready",shard:2}
+location.hash="#explorer/?shard=1"
+await wait(()=>root.querySelector("h1")?.textContent==="/explorer/?shard=1")
+if(executionShard()!==2||pending.shard!==2||$("walletNav").hash!=="#wallet?shard=2")throw Error("retargeted payment")
+$("walletNav").click()
+await wait(()=>!$("wallet").hidden)
+if(pending.id!=="ready"||executionShard()!==2)throw Error("lost payment")
+pending=null
+const original=globalThis.fetch
+let late,signal
+globalThis.fetch=(path,opts)=>{
+ if(path==="/explorer/block/"+"aa".repeat(32)+"?shard=2"){
+   signal=opts.signal
+   return new Promise(resolve=>late=resolve)
+ }
+ return original(path,opts)
+}
+location.hash="#explorer/block/"+"aa".repeat(32)+"?shard=2"
+await wait(()=>late)
+location.hash="#explorer/contracts?shard=2"
+await wait(()=>root.querySelector("h1")?.textContent==="/explorer/contracts?shard=2")
+if(!signal.aborted)throw Error("old page still active")
+late(new Response("<h1>old block</h1>"))
+await new Promise(r=>setTimeout(r,20))
+if(root.querySelector("h1").textContent==="/explorer/contracts?shard=2")document.title="PASS bound preview"
+`, "/#wallet?shard=2")
 }

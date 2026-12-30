@@ -15,7 +15,7 @@
   │
   ├── Signer[P]        谁持有密钥谁实现
   │     signer/ed25519mem   内存临时密钥（测试/示例）
-  │     chains/gochainkit/keystore.FromProvider  适配签名域
+  │     chains/gochainkit/keystore.Signer  直接注入签名器
   │     keystore/signer    加密文件、内存或外部密钥存储
   │     外部钱包            MetaMask / Phantom / UniSat 在浏览器签名，Go 侧只验签（计划）
   │
@@ -29,7 +29,7 @@
 WalletKit 根模块独立于链。GoChainKit 使用根模块提供的签名能力。独立模块 `chains/gochainkit` 依赖二者，提供账户、浏览器和网关适配。
 
 - `cap/keystore` 的 Store 和 SecretSource 管理独占写入与按需读取。新建加密文件使用 `keystore.NewEncryptedFile`。读取旧文件无需重新加密。使用 `keystore/ed25519.Generate` 可直接生成密钥并只返回公钥。
-- `cap/signer.Signer[C]` 接收链 ID、用途和版本，独立实现可直接替换本地签名器。GoChainKit 的 C 使用 core.ID。应用通过 `chains/gochainkit/keystore.FromProvider` 接入原有交易封装，兼容早期 GoChainKit 版本。
+- `cap/signer.Signer[C]` 接收链 ID、用途和版本，独立实现可直接替换本地签名器。GoChainKit 的 C 使用 core.ID。应用通过 `chains/gochainkit/keystore.Signer{S: signer}` 直接注入实现。
 - `signer/domain.Sign` 负责获取公钥、生成待签名载荷、调用签名器并独立验签。规范化字节由链端提供。签名器只能看到该次授权的载荷副本。用于示例的 ed25519mem 直接签原始字节，不能替代 gck-domain-v1 套件。
 - `spc.Prepare` 冻结交易。浏览器异步确认使用 Payment.Finish，外部设备可实现 Device.Confirm 并通过 Payment.Sign 调用。链适配器负责根据冻结交易验证断言并封装证明，设备取消后立即停止，不切换凭据。
 - 本地 GCK 示例通过 `chains/gochainkit/webauthn.BeginRegistration` 创建唯一的 SPC 支付凭据。已有 gck.native.v1 公开记录直接打开。支付授权始终由设备生成，普通登录或本地密钥均不能代签。

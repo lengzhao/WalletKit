@@ -26,7 +26,7 @@ func TestReplaceChainSignerWithWalletKit(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	replacement := adapter.FromProvider(signer)
+	replacement := adapter.Signer{S: signer}
 	account, err := replacement.Owner(ctx, n.p)
 	if err != nil {
 		t.Fatal(err)

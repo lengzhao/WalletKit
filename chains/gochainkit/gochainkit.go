@@ -30,6 +30,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strings"
 
 	query "github.com/lengzhao/GoChainKit/cap/query/account"
 	shardcap "github.com/lengzhao/GoChainKit/cap/shard"
@@ -185,13 +186,13 @@ func (ad Adapter) Seal(a Account, t Tx, sig []byte) (Signed, error) {
 }
 
 func (ad Adapter) sealVerified(a Account, t Tx, sig []byte) (Signed, error) {
-	chain, _ := ad.P.Chain(*t.Shard)
+
 	t.PublicKey, t.Signature = bytes.Clone(a.Key), bytes.Clone(sig)
 	v, err := t.Transaction()
 	if err != nil {
 		return Signed{}, err
 	}
-	w, err := account.Wrap(v, chain)
+	id, err := transactionID(ad.P, *t.Shard, v)
 	if err != nil {
 		return Signed{}, err
 	}
@@ -199,7 +200,7 @@ func (ad Adapter) sealVerified(a Account, t Tx, sig []byte) (Signed, error) {
 	if err != nil {
 		return Signed{}, err
 	}
-	return Signed{ID: hex.EncodeToString([]byte(w.ID())), Shard: *t.Shard, DstShard: t.DstShard, Nonce: t.Nonce, Fee: t.Fee, Amount: t.Amount,
+	return Signed{ID: id, Shard: *t.Shard, DstShard: t.DstShard, Nonce: t.Nonce, Fee: t.Fee, Amount: t.Amount,
 		Data: base64.StdEncoding.EncodeToString(data)}, nil
 }
 
@@ -225,6 +226,35 @@ func Sign(ctx context.Context, p *Platform, a Account, t Tx, signer walletkit.Si
 		return Signed{}, err
 	}
 	return ad.sealVerified(a, t, sig)
+}
+
+func transactionID(p *Platform, shard uint64, v account.Transaction) (string, error) {
+	chain, err := p.Chain(shard)
+	if err != nil {
+		return "", err
+	}
+	w, err := account.Wrap(v, chain)
+	if err != nil {
+		return "", err
+	}
+	return hex.EncodeToString([]byte(w.ID())), nil
+}
+
+// Resolve checks the submitted shard and chain-bound ID against the wire
+// transaction. It does not verify the signature or rely on display fields.
+func (s Signed) Resolve(p *Platform) (Tx, error) {
+	v, err := accountwallet.DecodeSigned(s.Submission())
+	if err != nil {
+		return Tx{}, err
+	}
+	id, err := transactionID(p, s.Shard, v)
+	if err != nil {
+		return Tx{}, err
+	}
+	if !strings.EqualFold(s.ID, id) {
+		return Tx{}, errors.New("gochainkit: signed transaction ID mismatch")
+	}
+	return fromWire(v)
 }
 
 // Decode returns the transaction of a signed submission.
