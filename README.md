@@ -4,6 +4,8 @@
 
 签名与密钥管理见 [架构与迁移说明](docs/architecture.md)。设备支付可使用 [原生 SPC 钱包](examples/gck/)，首次创建一个支付凭据，后续签名直接调用 SPC，无需额外 Passkey 登录。
 
+[API 与可运行示例](docs/api.md) · [升级与回滚](docs/upgrade.md)
+
 ## 运行离线示例
 
 使用 Go 1.26.1+，完整测试另需 Node 22+，在仓库根目录执行
