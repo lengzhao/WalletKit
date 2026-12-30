@@ -8,6 +8,7 @@ import (
 	"fmt"
 
 	assetcap "github.com/lengzhao/GoChainKit/cap/asset"
+	query "github.com/lengzhao/GoChainKit/cap/query/account"
 	"github.com/lengzhao/GoChainKit/core"
 	"github.com/lengzhao/GoChainKit/model/account"
 )
@@ -22,11 +23,15 @@ type Platform struct {
 }
 
 // Shard is one chain of the platform.
-type Shard struct {
-	ID      uint64          `json:"id"`
-	Network string          `json:"network"`
-	Chain   string          `json:"chain"` // hex ShardChainID: the signing domain
-	Fees    account.FeeRule `json:"fees"`  // fee table entry in force
+type Shard = query.PlatformShard
+
+// PublicationConfig resolves the executing shard's supported source profile.
+func (p *Platform) PublicationConfig(id uint64) (account.SourceConfig, error) {
+	s, err := p.entry(id)
+	if err != nil {
+		return account.SourceConfig{}, err
+	}
+	return account.PublicationConfig(s.Publication)
 }
 
 // ChainID is the WalletKit chain ID of the platform.

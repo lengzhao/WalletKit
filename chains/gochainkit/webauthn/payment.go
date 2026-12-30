@@ -2,6 +2,7 @@
 package webauthn
 
 import (
+	"bytes"
 	"context"
 	"encoding/base64"
 	"encoding/json"
@@ -14,6 +15,7 @@ import (
 	query "github.com/lengzhao/GoChainKit/cap/query/account"
 	"github.com/lengzhao/GoChainKit/client/gateway"
 	"github.com/lengzhao/GoChainKit/common/asset"
+	"github.com/lengzhao/GoChainKit/model/account"
 	wallet "github.com/lengzhao/GoChainKit/wallet/account"
 	"github.com/lengzhao/WalletKit/passkey"
 )
@@ -41,53 +43,85 @@ type Prepared struct {
 	Chain   string
 }
 
-// PrepareRootTransfer prepares a local transfer on the root shard.
-func PrepareRootTransfer(ctx context.Context, gw *gateway.Gateway, pub []byte, recipient, value string) (Prepared, error) {
-	return PrepareTransfer(ctx, gw, 1, pub, recipient, value)
+// Preparation binds one draft to its payer, executing shard and next nonce.
+type Preparation struct {
+	Platform *query.Platform
+	Tx       account.Transaction
+	Balance  capasset.Amount
+}
+
+// PrepareAccount obtains fresh network and account data for one SPC ceremony.
+func PrepareAccount(ctx context.Context, gw *gateway.Gateway, shard uint64, pub []byte) (Preparation, error) {
+	if shard == 0 {
+		return Preparation{}, errors.New("missing execution shard")
+	}
+	addr, e := wallet.SPCAddress(pub)
+	if e != nil {
+		return Preparation{}, e
+	}
+	platform, e := gw.SigningPlatform(ctx, shard)
+	if e != nil {
+		return Preparation{}, e
+	}
+	state, e := gw.Account(ctx, shard, addr)
+	if e != nil {
+		return Preparation{}, e
+	}
+	if state.Nonce == ^uint64(0) {
+		return Preparation{}, errors.New("nonce exhausted")
+	}
+	return Preparation{Platform: platform, Balance: state.Balance, Tx: account.Transaction{Shard: account.ShardID(shard), Nonce: state.Nonce + 1, PublicKey: bytes.Clone(pub)}}, nil
+}
+
+// Freeze checks the display and balance against the exact quoted transaction.
+// Transfers display principal; contracts display the full debit ceiling.
+func (p Preparation) Freeze() (wallet.SPCPayment, error) {
+	pay, err := wallet.PrepareSPCTransaction(p.Platform, p.Tx)
+	if err != nil {
+		return wallet.SPCPayment{}, err
+	}
+	t := pay.Transaction()
+	principal := t.Allowance
+	if t.IsTransfer() {
+		principal, err = t.TransferAmount()
+		if err != nil {
+			return wallet.SPCPayment{}, err
+		}
+	}
+	total, err := principal.Add(t.MaxFee)
+	if err != nil || p.Balance.Less(total) {
+		return wallet.SPCPayment{}, errors.New("insufficient balance including fee")
+	}
+	display := total
+	if t.IsTransfer() {
+		display = principal
+	}
+	if pay.Currency != "GCK" || pay.Value != display.Coins() {
+		return wallet.SPCPayment{}, errors.New("incompatible SPC display")
+	}
+	return pay, nil
 }
 
 // PrepareTransfer uses only the executing shard for fees, nonce, balance and chain binding.
 func PrepareTransfer(ctx context.Context, gw *gateway.Gateway, shard uint64, pub []byte, recipient, value string) (Prepared, error) {
-	if shard == 0 {
-		return Prepared{}, errors.New("missing transfer shard")
-	}
-	addr, e := wallet.SPCAddress(pub)
-	if e != nil {
-		return Prepared{}, e
-	}
 	to, e := asset.ParseAddress(recipient)
-	if e != nil || to == addr {
+	if e != nil || to == asset.AddressOf(pub) {
 		return Prepared{}, errors.New("invalid recipient")
 	}
 	amount, e := capasset.ParseCoins(value)
 	if e != nil || amount.IsZero() {
 		return Prepared{}, errors.New("invalid amount")
 	}
-	platform, e := gw.SigningPlatform(ctx, shard)
+	prep, e := PrepareAccount(ctx, gw, shard, pub)
 	if e != nil {
 		return Prepared{}, e
 	}
-	state, e := gw.Account(ctx, shard, addr)
+	prep.Tx.Call = account.TransferCall(to, amount)
+	pay, e := prep.Freeze()
 	if e != nil {
 		return Prepared{}, e
 	}
-	if state.Nonce == ^uint64(0) {
-		return Prepared{}, errors.New("nonce exhausted")
-	}
-	nonce := state.Nonce + 1
-	pay, e := wallet.PrepareSPC(platform, shard, nonce, pub, to, amount)
-	if e != nil {
-		return Prepared{}, e
-	}
-	if pay.Currency != "GCK" || pay.Value != amount.Coins() {
-		return Prepared{}, errors.New("incompatible SPC display")
-	}
-	total, e := amount.Add(pay.Fee)
-	if e != nil || state.Balance.Less(total) {
-		return Prepared{}, errors.New("insufficient balance including fee")
-	}
-
-	return Prepared{Payment: pay, Nonce: nonce, Chain: fmt.Sprintf("%x", platform.ChainID(shard))}, nil
+	return Prepared{Payment: pay, Nonce: prep.Tx.Nonce, Chain: fmt.Sprintf("%x", prep.Platform.ChainID(shard))}, nil
 }
 func stringID(b []byte) string { return base64.RawURLEncoding.EncodeToString(b) }
 

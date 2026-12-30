@@ -12,7 +12,7 @@ import (
 	"github.com/lengzhao/WalletKit/internal/virtualauthn"
 )
 
-func TestPrepareRootTransfer(t *testing.T) {
+func TestPrepareTransfer(t *testing.T) {
 	a := virtualauthn.New("localhost", "http://localhost:18725")
 	pub, err := a.Key.PublicKey.Bytes()
 	if err != nil {
@@ -37,7 +37,7 @@ func TestPrepareRootTransfer(t *testing.T) {
 			}))
 			defer srv.Close()
 			gw := &gateway.Gateway{BaseURL: srv.URL, HTTP: srv.Client()}
-			p, err := native.PrepareRootTransfer(t.Context(), gw, pub, strings.Repeat("02", 32), "0.000000000000000123")
+			p, err := native.PrepareTransfer(t.Context(), gw, 1, pub, strings.Repeat("02", 32), "0.000000000000000123")
 			if tc.want != "" {
 				if err == nil || err.Error() != tc.want {
 					t.Fatalf("got %v, want %s", err, tc.want)

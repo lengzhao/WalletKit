@@ -192,16 +192,15 @@ func (ad Adapter) sealVerified(a Account, t Tx, sig []byte) (Signed, error) {
 	if err != nil {
 		return Signed{}, err
 	}
-	id, err := transactionID(ad.P, *t.Shard, v)
+	chain, err := ad.P.Chain(*t.Shard)
 	if err != nil {
 		return Signed{}, err
 	}
-	data, err := wirecodec.Marshal(v)
+	out, err := accountwallet.EncodeSigned(v, chain)
 	if err != nil {
 		return Signed{}, err
 	}
-	return Signed{ID: id, Shard: *t.Shard, DstShard: t.DstShard, Nonce: t.Nonce, Fee: t.Fee, Amount: t.Amount,
-		Data: base64.StdEncoding.EncodeToString(data)}, nil
+	return Signed{ID: out.ID, Shard: out.Shard, DstShard: out.DstShard, Nonce: out.Nonce, Fee: t.Fee, Amount: t.Amount, Data: out.Data}, nil
 }
 
 // Sign signs t with signer through walletkit.Sign (prepare, sign, verify
