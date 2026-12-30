@@ -1,3 +1,4 @@
+import {renderExplorer} from './explorer.mjs'
 const $ = (id) => document.getElementById(id);
 const b64u = {
   enc: (buf) => btoa(String.fromCharCode(...new Uint8Array(buf))).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, ""),
@@ -616,31 +617,9 @@ if(browser){
     message('正在读取链上数据…')
     try{
       const res=await fetch('/explorer'+path,{method:body?'POST':'GET',body,signal})
-      const page=new DOMParser().parseFromString(await res.text(),'text/html')
+      const text=await res.text()
       if(signal.aborted)return
-      if(!page.querySelector('body > h1'))throw Error('unavailable')
-      // Import only public content, with local styles and navigation.
-      for(const el of page.body.querySelectorAll('*')){
-        if(!el.matches('h1,h2,article,details,summary,ol,li,strong,section,div,p,b,small,code,pre,dl,dt,dd,br,a,form,label,input,button,output')){
-          el.remove()
-          continue
-        }
-        for(const attr of el.getAttributeNames()){
-          if(!['role','name','type','min','value','required','placeholder','method','action','href','download'].includes(attr))el.removeAttribute(attr)
-        }
-        if(el.matches('a')){
-          const href=el.getAttribute('href')||''
-          if(/^http:\/\/localhost:18725\/#(send|contract|publish|deploy|package)\//.test(href)){
-            el.href=href.slice(href.indexOf('#'))
-            el.className='wallet'
-          }else if(/^\/\?shard=[1-9]\d*$/.test(href)){
-            el.href='#explorer'+href
-          }else if(/^\/(block|tx|address|contracts)(?:[/?]|$)/.test(href)){
-            el.href=(el.hasAttribute('download')?'/explorer':'#explorer')+href
-          }else el.removeAttribute('href')
-        }
-      }
-      root.replaceChildren(style,...page.body.childNodes)
+      root.replaceChildren(style,renderExplorer(text,path))
       document.title=root.querySelector('h1').textContent+' · GCK Explorer'
     }catch{
       if(signal.aborted)return

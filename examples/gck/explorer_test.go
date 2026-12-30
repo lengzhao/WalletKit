@@ -9,6 +9,14 @@ import (
 
 func TestPublicExplorer(t *testing.T) {
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Accept") != "application/json" {
+			t.Error("missing JSON request")
+		}
+		if r.URL.Query().Get("legacy") != "" {
+			w.Write([]byte("<h1>old page</h1>"))
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
 		if r.Header.Get("Cookie") != "" || r.Header.Get("Authorization") != "" {
 			t.Error("forwarded private headers")
 		}
@@ -26,7 +34,7 @@ func TestPublicExplorer(t *testing.T) {
 		method, path, from string
 		status             int
 	}{
-		{"GET", "/", "", 200}, {"GET", "/contracts?download=abi", "", 200}, {"POST", "/contracts?at=123", origin, 200}, {"POST", "/contracts", "", 403}, {"POST", "/search", origin, 403}, {"GET", "/prepare", "", 404},
+		{"GET", "/", "", 200}, {"GET", "/?legacy=1", "", 502}, {"GET", "/contracts?download=abi", "", 200}, {"POST", "/contracts?at=123", origin, 200}, {"POST", "/contracts", "", 403}, {"POST", "/search", origin, 403}, {"GET", "/prepare", "", 404},
 	} {
 		req := httptest.NewRequest(c.method, origin+"/explorer"+c.path, strings.NewReader("method=Read"))
 		req.Header.Set("Origin", c.from)

@@ -79,7 +79,7 @@ scripts/gochainkit-e2e.sh                       # 真实节点：克隆 go.mod �
 | `TestOptionalPasskeyAuthorization` | passkey 批准后改片号、费用、nonce 被拒；批准的交易签一次且节点接受；第二次使用和过期被拒；不用 passkey 也能签 |
 | `TestLiveNetwork`（e2e 脚本） | 见下 |
 
-### 本地双片验证（GoChainKit `v0.4.0`）
+### 本地双片验证（GoChainKit `v0.5.0`）
 
 两片各启动一个节点，使用加密密钥库、虚拟 Passkey 和本地网关。TestLiveNetwork 通过，生成 21 条记录，覆盖片内转账、篡改拒绝、授权消费与 2→1 跨片到账。30 单位转账从 `included` 变为 `arrived`，签名交易复查时两跳均已验证，实际槽位分别为 3 和 5，尚未终局。终局与重组撤销、再次到账由模拟网关测试覆盖。
 

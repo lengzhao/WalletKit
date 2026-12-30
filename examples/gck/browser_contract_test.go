@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -113,7 +114,41 @@ func runChromeRoute(t *testing.T, title, script, route string) {
 			return
 		}
 		if strings.HasPrefix(r.URL.Path, "/explorer/") {
-			fmt.Fprintf(w, `<header>old</header><h1>%s</h1><form action="/search"><input name="q" value="42"></form><a href="/block/%064d">block</a><a href="http://localhost:18725/#send/%064d">send</a><form method="post" action="/contracts?at=1"><input name="method" value="Read"></form><output>%s</output><details><summary>指南</summary><ol><li>计数器</li></ol></details><a href="http://localhost:18725/#publish/example">部署</a><a href="/contracts">返回</a><a href="/?shard=1">切换到分片 1</a>`, r.URL.RequestURI(), 1, 2, r.PostFormValue("method"))
+			id := fmt.Sprintf("%064d", 1)
+			shard := r.URL.Query().Get("shard")
+			if shard == "" {
+				shard = "1"
+			}
+			data := map[string]any{"Shard": shard, "Title": r.URL.RequestURI(), "IDs": []string{"1", "2"}, "Blocks": []any{map[string]any{"ID": id, "Height": 1}}}
+			kind := "page"
+			if r.URL.Path == "/explorer/contracts" {
+				kind = "contracts"
+				data["Index"] = true
+				data["Catalog"] = map[string]any{"Rows": []any{map[string]any{"ID": id, "Address": id, "Publisher": id, "Callable": true}}}
+				if r.URL.Query().Get("address") != "" {
+					data["Index"] = false
+					data["Contract"] = map[string]any{"status": "Active"}
+					data["Address"] = id
+					data["At"] = id
+					data["Source"] = "<img src=x onerror=alert(1)>"
+					data["HasABI"] = true
+					data["Views"] = []any{map[string]any{"Name": "Read"}}
+					data["Method"] = r.PostFormValue("method")
+					if data["Method"] == "Read" {
+						data["Result"] = "42"
+					}
+				}
+			} else if strings.HasPrefix(r.URL.Path, "/explorer/block/") {
+				data["Address"] = fmt.Sprintf("%064d", 2)
+			}
+			w.Header().Set("Content-Type", "application/json")
+			json.NewEncoder(w).Encode(map[string]any{"Version": 1, "Kind": kind, "Data": data})
+			return
+		}
+		if r.URL.Path == "/explorer.mjs" {
+			w.Header().Set("Content-Type", "text/javascript")
+			js, _ := files.ReadFile("explorer.mjs")
+			w.Write(js)
 			return
 		}
 		if r.URL.Path == "/app.mjs" {
@@ -225,17 +260,23 @@ const root=$("chain").shadowRoot
 const waitFor=async check=>{for(let i=0;i<100;i++){if(check())return;await new Promise(r=>setTimeout(r,10))}document.title="timeout "+location.hash+" "+root.textContent.slice(-70);throw Error("timeout")}
 await waitFor(()=>root.querySelector('h1'))
 if(!$("wallet").hidden||document.querySelector("iframe")||root.querySelector("header"))throw Error("home")
+root.querySelector('[name=q]').value="42"
 root.querySelector("form").requestSubmit()
-await waitFor(()=>root.querySelector("h1")?.textContent==="/explorer/search?q=42")
-root.querySelector("a").click()
+await waitFor(()=>root.querySelector("h1")?.textContent==="/explorer/search?shard=1&q=42")
+root.querySelector('a[href^="#explorer/block/"]').click()
 await waitFor(()=>root.querySelector("h1")?.textContent.startsWith("/explorer/block/"))
-$("contractsNav").click()
-await waitFor(()=>root.querySelector("h1")?.textContent==="/explorer/contracts")
-root.querySelector('form[method=post]').requestSubmit()
-await waitFor(()=>root.querySelector("output")?.textContent==="Read")
 token="test"
 root.querySelector(".wallet").click()
 await waitFor(()=>!$("wallet").hidden&&$("to").value.endsWith("2"))
+$("contractsNav").click()
+await waitFor(()=>root.querySelector('a[href*="&address="]'))
+root.querySelector('a[href*="&address="]').click()
+await waitFor(()=>root.querySelector('form[method=post]'))
+if(root.querySelector('img')||!root.querySelector('pre').textContent.includes('<img')||!root.querySelector('a[download]').href.includes('&download=abi'))throw Error("contract data")
+root.querySelector('form[method=post]').requestSubmit()
+await waitFor(()=>root.querySelector("output")?.textContent==="Read 返回值 42")
+$("walletNav").click()
+await waitFor(()=>!$("wallet").hidden)
 $("amount").value="12"
 $("overviewNav").click()
 await waitFor(()=>$("wallet").hidden)
@@ -250,8 +291,8 @@ func TestChromeGuide(t *testing.T) {
 const root=$("chain").shadowRoot
 const until=async check=>{for(let i=0;i<160;i++){if(check())return;await new Promise(r=>setTimeout(r,10))}throw Error("timeout")}
 await until(()=>root.querySelector("details li"))
-if(!root.querySelector('a[href="#explorer/contracts"]'))throw Error("back")
-root.querySelector('a[href="#publish/example"]').click()
+if(!root.querySelector('a[href="#deploy/package?shard=1"]'))throw Error("package")
+root.querySelector('a[href="#publish/example?shard=1"]').click()
 await until(()=>!$("wallet").hidden)
 if($("source").value||!location.hash.startsWith("#publish"))throw Error("locked")
 token="test"
@@ -381,7 +422,7 @@ await wait(()=>late)
 location.hash="#explorer/contracts?shard=2"
 await wait(()=>root.querySelector("h1")?.textContent==="/explorer/contracts?shard=2")
 if(!signal.aborted)throw Error("old page still active")
-late(new Response("<h1>old block</h1>"))
+late(Response.json({Version:1,Kind:"page",Data:{Title:"old block",Shard:"2"}}))
 await new Promise(r=>setTimeout(r,20))
 if(root.querySelector("h1").textContent==="/explorer/contracts?shard=2")document.title="PASS bound preview"
 `, "/#wallet?shard=2")

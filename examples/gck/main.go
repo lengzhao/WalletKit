@@ -33,7 +33,7 @@ import (
 
 const origin = "http://localhost:18725"
 
-//go:embed index.html app.mjs counter.contract
+//go:embed index.html app.mjs explorer.mjs counter.contract
 var files embed.FS
 
 type metadata = native.Credential

@@ -135,4 +135,22 @@ nav a[aria-current]{color:var(--blue);border-color:currentColor}
 </div></div>
 <output id="status" role="status"></output>
 <footer>仅限本地测试 · 请勿使用真实资产</footer>
-</main><script type="module" src="/app.mjs"></script></html>
+</main><template id="contractGuide">
+<article>
+<b>部署你的第一个合约</b>
+<p>从计数器开始，体验发布、读取和写入。浏览列表和只读调用无需连接钱包。</p>
+<a class="wallet" href="#publish/example">使用计数器示例 →</a>　<a href="#publish/source">发布 Go 源码</a>　<a href="#deploy/package">部署合约包</a>
+<details><summary>如何部署和调用合约？</summary>
+<ol>
+<li><strong>准备钱包。</strong>创建或解锁 Passkey 钱包，在「领币」中领取 GCK，等待余额到账。</li>
+<li><strong>发布源码。</strong>选择上方示例，或在钱包「合约 → 发布源码」上传单个 Go 文件。保留当前分片 和默认 Gas，核对源码、网络和扣款上限，再用 SPC 确认。源码上链后公开，请勿包含密钥。</li>
+<li><strong>等待激活。</strong>成功回执会给出地址。回到列表刷新，等到结算高度（本地测试网默认发布后 30 个区块）。若被拒绝，打开详情检查状态码和源码。</li>
+<li><strong>只读调用。</strong>打开已激活合约，点击「调用 Count」查看当前值。只读调用不签名、不扣费，结果对应详情页的区块锚点。</li>
+<li><strong>写入并验证。</strong>点击「在钱包中调用」，选择 Incr，参数 n 填 1，授权上限留空。核对后用 SPC 确认，等回执成功，再点「查看最新状态」后调用 Count，数值应增加 1。</li>
+</ol>
+<p><strong>已有编译包？</strong>选择「部署合约包」，上传 .pkg（最大 32 MiB，自动压缩后不超过 2 MiB）。成功后从回执进入调用。原包写入依赖部署账户及当前钱包服务最近 8 笔部署记录，不提供源码和只读入口。</p>
+<p>在 GoChainKit 仓库根目录可将 Go 源码编译为合约包。</p>
+<pre><code>go run ./cmd/gochainkit-wallet account compile --source counter.go --out counter.pkg</code></pre>
+</details></article>
+<h2>链上合约</h2>
+</template><script type="module" src="/app.mjs"></script></html>

@@ -37,6 +37,7 @@ func serveExplorer(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	req.URL.RawQuery = r.URL.RawQuery
+	req.Header.Set("Accept", "application/json")
 	if body != nil {
 		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	}
@@ -47,9 +48,12 @@ func serveExplorer(w http.ResponseWriter, r *http.Request) {
 	}
 	defer resp.Body.Close()
 	w.Header().Set("X-Content-Type-Options", "nosniff")
-	w.Header().Set("Content-Type", "text/plain; charset=utf-8")
-	if resp.Header.Get("Content-Disposition") != "" && path == "/contracts" {
-		w.Header().Set("Content-Type", "application/json")
+	if strings.TrimSpace(strings.SplitN(resp.Header.Get("Content-Type"), ";", 2)[0]) != "application/json" {
+		http.Error(w, "Explorer JSON API unavailable", http.StatusBadGateway)
+		return
+	}
+	w.Header().Set("Content-Type", "application/json")
+	if resp.Header.Get("Content-Disposition") != "" && path == "/contracts" && r.URL.Query().Get("download") == "abi" {
 		w.Header().Set("Content-Disposition", resp.Header.Get("Content-Disposition"))
 	}
 	w.WriteHeader(resp.StatusCode)

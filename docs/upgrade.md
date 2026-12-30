@@ -8,19 +8,19 @@ GOWORK=off go list -m all | grep 'github.com/lengzhao/'
 
 ## 使用正式版本
 
-以下示例使用已发布的 WalletKit v0.4.0。仅在应用使用适配器时执行第二条命令。
+以下示例使用已发布的 WalletKit v0.5.0。仅在应用使用适配器时执行第二条命令。
 
 ```sh
 export GOWORK=off
-go get github.com/lengzhao/WalletKit@v0.4.0
-go get github.com/lengzhao/WalletKit/chains/gochainkit@v0.4.0 github.com/lengzhao/GoChainKit@v0.4.0
+go get github.com/lengzhao/WalletKit@v0.5.0
+go get github.com/lengzhao/WalletKit/chains/gochainkit@v0.5.0 github.com/lengzhao/GoChainKit@v0.5.0
 go mod tidy
 go mod verify
 go list -m all | grep 'github.com/lengzhao/'
 go test ./...
 ```
 
-检查输出中的版本和本地替换。适配器 v0.4.0 已包含 `Gateway.Track` 和 `TransferOf`。
+检查输出中的版本和本地替换。适配器自 v0.4.0 起已包含 `Gateway.Track` 和 `TransferOf`。
 
 ## 验收和回滚
 
