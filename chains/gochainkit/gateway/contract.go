@@ -2,8 +2,6 @@ package gateway
 
 import (
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -11,70 +9,30 @@ import (
 
 	"github.com/lengzhao/GoChainKit/cap/asset"
 	q "github.com/lengzhao/GoChainKit/cap/query/account"
+	accountclient "github.com/lengzhao/GoChainKit/client/account"
 	"github.com/lengzhao/GoChainKit/model/account"
 	walletkit "github.com/lengzhao/WalletKit"
 	gck "github.com/lengzhao/WalletKit/chains/gochainkit"
 )
 
-func digest(data []byte) string { return fmt.Sprintf("%x", sha256.Sum256(data)) }
-
 // ErrContractNotFound indicates missing contract metadata at the shard tip.
 var ErrContractNotFound = errors.New("contract not found")
 
 func (g *Gateway) Contract(ctx context.Context, shard uint64, address asset.Address, at string) (gck.Contract, error) {
-	var out gck.Contract
-	path := fmt.Sprintf("/v1/shards/%d/contracts/%x", shard, address[:])
-	read := func(suffix string) (gck.Contract, error) {
-		var v struct {
-			gck.Contract
-			Reported *uint64 `json:"shard"`
-		}
-		if at != "" {
-			suffix += "?at=" + url.QueryEscape(at)
-		}
-		if err := g.client().Query(ctx, path+suffix, &v); err != nil {
-			return gck.Contract{}, err
-		}
-		if v.Reported != nil && *v.Reported != shard {
-			return gck.Contract{}, errors.New("contract shard mismatch")
-		}
-		if v.At == "" || at != "" && v.At != at || v.Meta.Address != hex.EncodeToString(address[:]) {
-			return gck.Contract{}, errors.New("contract address or anchor mismatch")
-		}
-		return v.Contract, nil
-	}
-	out, err := read("")
-	if err != nil {
+	client := g.client()
+	get := func(ctx context.Context, path string, out any) error {
+		err := client.Query(ctx, fmt.Sprintf("/v1/shards/%d/%s", shard, path), out)
 		var api *APIError
-		if at == "" && errors.As(err, &api) && api.Status == 404 && api.Code == "not_found" {
-			return gck.Contract{}, fmt.Errorf("%w: %w", ErrContractNotFound, err)
+		if at == "" && path == fmt.Sprintf("contracts/%x", address[:]) && errors.As(err, &api) && api.Status == 404 && api.Code == "not_found" {
+			return fmt.Errorf("%w: %w", ErrContractNotFound, err)
 		}
-		return gck.Contract{}, err
+		return err
 	}
-	at = out.At
-	out.Shard = shard
-	src, err := read("/source")
+	v, err := accountclient.LoadContract(ctx, get, shard, address, at)
 	if err != nil {
 		return gck.Contract{}, err
 	}
-	compiler, e1 := gck.ParseAddress(out.Meta.Compiler)
-	runtime, e2 := gck.ParseAddress(out.Meta.Runtime)
-	want, e := gck.Preview(src.Source, account.SourceConfig{Compiler: compiler, Runtime: runtime})
-	if e1 != nil || e2 != nil || e != nil || want != address || digest(src.Source) != out.Meta.SourceHash {
-		return gck.Contract{}, errors.New("source commitment mismatch")
-	}
-	out.Source = src.Source
-	if out.Meta.Status == "Active" {
-		a, err := read("/abi")
-		if err != nil {
-			return gck.Contract{}, err
-		}
-		if digest(a.ABI) != out.Meta.ABIHash || len(a.ABI) == 0 {
-			return gck.Contract{}, errors.New("ABI commitment mismatch")
-		}
-		out.ABI = a.ABI
-	}
-	return out, nil
+	return gck.Contract{Shard: shard, At: v.At, Height: v.Height, Meta: v.Meta, Source: v.Source, ABI: v.ABI}, nil
 }
 
 func (g *Gateway) Query(ctx context.Context, c gck.Contract, gas uint64, name string, params ...json.RawMessage) (any, q.Receipt, error) {

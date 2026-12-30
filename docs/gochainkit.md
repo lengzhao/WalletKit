@@ -6,12 +6,20 @@
 
 | 内容 | 来源 |
 |---|---|
-| 交易类型与规范编码 | GoChainKit `model/account.Transaction`（`SigningPayload`，`wirecodec.Marshal`） |
+| 交易类型与规范编码 | GoChainKit `model/account.Transaction`（`SigningPayload`，验签后通过 `wallet/account.EncodeSigned` 输出） |
 | 签名域 | `account.Domain(ShardChainID)` = `{Chain, "account/tx", "1"}` |
 | 交易 ID | `account.Wrap(tx, chain)`：`sha256("gochainkit/account/tx/v1\0" ‖ chain ‖ CBOR)` |
 | 密钥与签名 | WalletKit `keystore`（加密文件 / 内存）和 `keystore/signer`，兼容旧 GoChainKit 密钥文件 |
 | 本地验签 | `keystore/ed25519.Verifier`，与节点同一实现 |
 | 回执格式 | `client/account.DecodeReceipt`、`account.ReceiptMessages` |
+
+## 交易准备和读取
+
+原生 SPC 转账和合约交易共用 `webauthn.PrepareAccount` 与 `Freeze`。转账展示本金，合约展示授权金额与手续费上限之和。两者都在创建支付请求前检查可用余额，不需要额外的 passkey 授权。
+
+发布源码时读取执行片的 `publication`，用 GoChainKit 的 `PublicationConfig` 核对编译器、运行时、源码上限和计费参数。缺少配置或不匹配时停止准备交易。合约详情使用 `client/account.LoadContract` 在同一锚点读取元数据和源码，仅 Active 状态加载 ABI。哈希一致性检查不提供独立的共识证明。
+
+Explorer JSON v2 的区块摘要用 `TxCount` 表示交易数。交易列表仅由详情页单独返回。
 
 ## 依赖方向
 

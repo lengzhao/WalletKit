@@ -16,7 +16,7 @@ GCK_SCRIPT=/native/scripts/gck-local.sh scripts/gck-spc.sh run
 
 统一入口 http://localhost:18725/ 默认打开链上概览。「合约」和「钱包」分别对应 #explorer/contracts 和 #wallet。支持分享 `#explorer/tx/{id}?shard=2` 和 `#explorer/contracts?shard=2`。切换分片后，钱包同步选择执行片，清空旧回执和余额显示。打开 `#send/{address}?shard=2` 只预填收款方和分片，金额需重新输入。钱包单独运行时可直接打开 http://localhost:18725/#wallet 。
 
-统一浏览入口需要提供 JSON v1 的 Explorer 服务（GoChainKit v0.5.0）。先更新 Explorer，再更新钱包页面。钱包通过服务端请求 `Accept: application/json`，浏览器按版本、页面类型和分片核对结果，使用本地组件展示。旧版 HTML 服务无法用于该入口。
+统一浏览入口需要提供 JSON v2 的 Explorer 服务（含 TxCount 区块摘要）。先更新 Explorer，再更新钱包页面。钱包通过服务端请求 `Accept: application/json`，浏览器按版本、页面类型和分片核对结果，使用本地组件展示。旧版 HTML 服务无法用于该入口。
 
 GCK_EXPLORER 指定只读 Explorer 服务的内部地址，默认 http://127.0.0.1:18727 。Docker Compose 中设为 http://explorer:8080，Explorer 设置 GCK_GATEWAY=http://localnet:31901，无需发布 18727 端口。统一入口仅代理浏览器公开查询、ABI 下载和合约只读表单。
 

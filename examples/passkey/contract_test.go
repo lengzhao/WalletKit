@@ -37,10 +37,10 @@ func TestContractDetail(t *testing.T) {
 			}
 			gw := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				root := "/v1/shards/1/contracts/" + addr
-				if r.URL.Path != root && r.URL.Query().Get("at") != "aa" {
+				if r.URL.Path != root && r.URL.Query().Get("at") != "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" {
 					t.Error("missing anchor")
 				}
-				v := map[string]any{"at": "aa", "height": height, "contract": map[string]any{"address": addr, "compiler": hex(cfg.Compiler), "runtime": hex(cfg.Runtime), "published": 1, "window": 30, "due": 31, "status": status, "sourceHash": hex(sha256.Sum256(src)), "abiHash": hex(sha256.Sum256(abi))}}
+				v := map[string]any{"at": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "height": height, "contract": map[string]any{"address": addr, "compiler": hex(cfg.Compiler), "runtime": hex(cfg.Runtime), "published": 1, "window": 30, "due": 31, "status": status, "sourceHash": hex(sha256.Sum256(src)), "abiHash": hex(sha256.Sum256(abi))}}
 				switch r.URL.Path {
 				case root:
 					if scenario == "shard" {
@@ -68,8 +68,8 @@ func TestContractDetail(t *testing.T) {
 				json.NewEncoder(w).Encode(v)
 			}))
 			defer gw.Close()
-			s := server{gateway: &gckgw.Gateway{Base: gw.URL}, p: &g.Platform{Platform: "01", Shards: []g.Shard{{ID: 1, Chain: "aa"}}}}
-			chain := "aa"
+			s := server{gateway: &gckgw.Gateway{Base: gw.URL}, p: &g.Platform{Platform: "01", Shards: []g.Shard{{ID: 1, Chain: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}}}}
+			chain := "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
 			if scenario == "chain" {
 				chain = "bb"
 			}
@@ -117,7 +117,7 @@ func TestContractLookupFailure(t *testing.T) {
 				if r.URL.Path != root {
 					t.Error(r.URL.Path)
 				}
-				fmt.Fprintf(w, `{"at":"aa","contract":{"address":%q}}`, addr)
+				fmt.Fprintf(w, `{"at":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","contract":{"address":%q}}`, addr)
 			}))
 			defer gw.Close()
 			s := server{gateway: &gckgw.Gateway{Base: gw.URL}, p: &g.Platform{Platform: "01", Shards: []g.Shard{{ID: 2, Chain: "bb"}}}}

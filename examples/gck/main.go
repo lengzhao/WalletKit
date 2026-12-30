@@ -5,7 +5,6 @@ import (
 	"context"
 	"crypto/rand"
 	"embed"
-
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -194,11 +193,7 @@ func (s *server) call(ctx context.Context, op string, q request) (any, error) {
 		if e != nil {
 			return nil, e
 		}
-		pay := prepared.Payment
-		id := "pay/" + rand.Text()
-		s.save(id, pending{expires: time.Now().Add(2 * time.Minute), meta: session.meta, payment: pay})
-		r := native.PaymentRequest(pay, session.meta.ID)
-		return object{"id": id, "payment": r, "fee": pay.Fee.String(), "nonce": fmt.Sprint(prepared.Nonce), "chain": prepared.Chain, "shard": q.Shard}, nil
+		return s.savePayment(session.meta, prepared.Payment, object{"fee": prepared.Payment.Fee.String(), "nonce": fmt.Sprint(prepared.Nonce), "chain": prepared.Chain, "shard": q.Shard}), nil
 	}
 	return nil, errors.New("unknown action")
 }
@@ -299,4 +294,11 @@ func main() {
 	srv := http.Server{Addr: "127.0.0.1:18725", Handler: newServer(), ReadTimeout: 10 * time.Second, WriteTimeout: 20 * time.Second}
 	log.Print(origin)
 	log.Fatal(srv.ListenAndServe())
+}
+
+func (s *server) savePayment(m metadata, pay wallet.SPCPayment, out object) object {
+	id := "pay/" + rand.Text()
+	s.save(id, pending{expires: time.Now().Add(2 * time.Minute), meta: m, payment: pay})
+	out["id"], out["payment"] = id, native.PaymentRequest(pay, m.ID)
+	return out
 }

@@ -68,7 +68,7 @@ func TestOnlineWallet(t *testing.T) {
 		case r.URL.Path == "/v1/shards":
 			shards := []map[string]any{}
 			for _, s := range p.Shards {
-				shards = append(shards, map[string]any{"id": s.ID, "network": s.Network, "chain": s.Chain, "reachable": true})
+				shards = append(shards, map[string]any{"id": s.ID, "network": s.Network, "chain": s.Chain, "reachable": true, "publication": account.PublicationProfile(30)})
 			}
 			reply(w, map[string]any{"platform": p.Platform, "shardCount": 2, "shards": shards})
 		case r.URL.Path == "/v1/fees":
