@@ -1,6 +1,6 @@
 # GCK Explorer 与原生 SPC 测试钱包
 
-默认构建使用 GoChainKit v0.3.1，凭据解析与原生交易准备见 [webauthn](../../chains/gochainkit/webauthn/payment.go)。仅供隔离的本地测试网使用。启动独立测试网后，从 http://localhost:18725 打开。服务监听 127.0.0.1:18725，网关固定为 http://127.0.0.1:31900。单独运行钱包服务时，在同一网络命名空间内执行
+默认构建使用 GoChainKit v0.4.0，凭据解析与原生交易准备见 [webauthn](../../chains/gochainkit/webauthn/payment.go)。仅供隔离的本地测试网使用。启动独立测试网后，从 http://localhost:18725 打开。服务监听 127.0.0.1:18725，网关固定为 http://127.0.0.1:31900。单独运行钱包服务时，在同一网络命名空间内执行
 
 ```sh
 GCK_SCRIPT=/native/scripts/gck-local.sh scripts/gck-spc.sh run

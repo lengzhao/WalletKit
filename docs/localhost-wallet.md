@@ -4,7 +4,7 @@
 
 ## 快速启动
 
-需要 Go 1.26.1+、Node 22+（自动化浏览器验证用）、本地 GoChainKit 双片节点及网关。适配器锁定 GoChainKit `v0.3.1` 的账户 v1 API；更新版本须重新验证接口。
+需要 Go 1.26.1+、Node 22+（自动化浏览器验证用）、本地 GoChainKit 双片节点及网关。适配器锁定 GoChainKit `v0.4.0` 的账户 v1 API；更新版本须重新验证接口。
 
 已有网络时，复制 `examples/passkey/localhost.example.json`，将 `gateway` 改为网关 loopback 地址，`keystore` 改为网络生成的 faucet/keys **绝对路径**，`key` 为已注资测试账户。只支持 `http://localhost` 或 loopback IP 的网关，拒绝重定向。配置不包含密码或私钥。
 

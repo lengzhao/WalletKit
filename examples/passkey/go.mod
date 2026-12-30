@@ -4,8 +4,8 @@ go 1.26.1
 
 require (
 	github.com/go-webauthn/webauthn v0.18.2
-	github.com/lengzhao/WalletKit v0.2.0
-	github.com/lengzhao/WalletKit/chains/gochainkit v0.2.0
+	github.com/lengzhao/WalletKit v0.4.0
+	github.com/lengzhao/WalletKit/chains/gochainkit v0.4.0
 )
 
 require (
@@ -26,6 +26,6 @@ require (
 )
 
 require (
-	github.com/lengzhao/GoChainKit v0.3.1
+	github.com/lengzhao/GoChainKit v0.4.0
 	github.com/lengzhao/pluginkit v0.2.1 // indirect
 )

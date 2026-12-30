@@ -8,23 +8,19 @@ GOWORK=off go list -m all | grep 'github.com/lengzhao/'
 
 ## 使用正式版本
 
-以下示例使用已发布的 WalletKit v0.3.0。仅在应用使用适配器时执行第二条命令。
+以下示例使用已发布的 WalletKit v0.4.0。仅在应用使用适配器时执行第二条命令。
 
 ```sh
 export GOWORK=off
-go get github.com/lengzhao/WalletKit@v0.3.0
-go get github.com/lengzhao/WalletKit/chains/gochainkit@v0.3.0 github.com/lengzhao/GoChainKit@v0.3.1
+go get github.com/lengzhao/WalletKit@v0.4.0
+go get github.com/lengzhao/WalletKit/chains/gochainkit@v0.4.0 github.com/lengzhao/GoChainKit@v0.4.0
 go mod tidy
 go mod verify
 go list -m all | grep 'github.com/lengzhao/'
 go test ./...
 ```
 
-检查输出中的版本和本地替换。GoChainKit v0.3.1 包含跨片槽位和相邻分片检查。WalletKit 的 `Gateway.Track` 和 `TransferOf` 在适配器 v0.3.0 发布后才合入，单独升级 GoChainKit 不会在旧适配器中增加这两个方法。需要这两个入口时可在消费方显式选择已合并提交，再重复上面的整理和验证步骤。
-
-```sh
-go get github.com/lengzhao/WalletKit/chains/gochainkit@d52959b84dfcda1a85c63391a7850dc636dfa5c0
-```
+检查输出中的版本和本地替换。适配器 v0.4.0 已包含 `Gateway.Track` 和 `TransferOf`。
 
 ## 验收和回滚
 
