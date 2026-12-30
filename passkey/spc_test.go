@@ -46,8 +46,8 @@ func spcAssert(t *testing.T, a *virtualauthn.Authenticator, req *passkey.Payment
 func spcIntent(t *testing.T, a account, tx transfer) passkey.Intent {
 	i := intentFor(t, a, tx)
 	i.Payment = &passkey.PaymentDisplay{
-		PayeeName: tx.To, Currency: "GCK", Value: "10",
-		InstrumentName: "demo shard 1→1 · fee 1 GCK", InstrumentIcon: origin + "/spc-icon.png",
+		PayeeName: tx.To, Currency: "XTS", Value: "10",
+		InstrumentName: "demo shard 1→1 · fee 1 XTS", InstrumentIcon: origin + "/spc-icon.png",
 	}
 	return i
 }
@@ -71,7 +71,7 @@ func TestPaymentConfirmationSignsOnce(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if req.PayeeName != tx.To || req.Total.Value != "10" || req.Total.Currency != "GCK" || !req.Instrument.IconMustBeShown ||
+	if req.PayeeName != tx.To || req.Total.Value != "10" || req.Total.Currency != "XTS" || !req.Instrument.IconMustBeShown ||
 		len(req.CredentialIDs) != 1 || req.RPID != rpID || req.Timeout != (2*time.Minute).Milliseconds() {
 		t.Fatalf("payment request does not carry the display: %+v", req)
 	}
@@ -201,7 +201,7 @@ func TestPaymentConfirmationRejections(t *testing.T) {
 		t.Fatal(err)
 	}
 	fake := &passkey.PaymentRequest{Challenge: base64.RawURLEncoding.EncodeToString(opts.Response.Challenge), RPID: rpID,
-		PayeeName: intent.Payment.PayeeName, Total: passkey.PaymentAmount{Currency: "GCK", Value: "10"},
+		PayeeName: intent.Payment.PayeeName, Total: passkey.PaymentAmount{Currency: "XTS", Value: "10"},
 		Instrument: passkey.PaymentInstrument{DisplayName: intent.Payment.InstrumentName, Icon: intent.Payment.InstrumentIcon}}
 	if _, err := e.svc.FinishAuthorization(e.ctx, pid, intent, spcAssert(t, dev, fake, e.user, nil)); !errors.Is(err, walletkit.ErrUnauthorized) {
 		t.Fatalf("SPC assertion completed an ordinary ceremony: %v", err)
@@ -258,8 +258,8 @@ func TestPaymentDisplayValidation(t *testing.T) {
 	e, _, acct, _ := spcEnv(t)
 	good := spcIntent(t, acct, transfer{To: "bob", Amount: 10, Nonce: 1})
 	for name, mod := range map[string]func(*passkey.PaymentDisplay){
-		"lower-case currency": func(d *passkey.PaymentDisplay) { d.Currency = "gck" },
-		"long currency":       func(d *passkey.PaymentDisplay) { d.Currency = "GCKX" },
+		"lower-case currency": func(d *passkey.PaymentDisplay) { d.Currency = "xts" },
+		"long currency":       func(d *passkey.PaymentDisplay) { d.Currency = "XTSX" },
 		"negative value":      func(d *passkey.PaymentDisplay) { d.Value = "-1" },
 		"exponent value":      func(d *passkey.PaymentDisplay) { d.Value = "1e3" },
 		"no payee":            func(d *passkey.PaymentDisplay) { d.PayeeName = "" },

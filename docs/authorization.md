@@ -49,7 +49,7 @@ WebAuthn 认证器签的是 `authenticatorData || SHA-256(clientDataJSON)`，算
 | 授权后签另一笔交易 | Guard 校验载荷哈希、单次使用 | `TestAuthorizeThenSign` |
 
 | 页面展示与交易不符（SPC） | 展示字段进 challenge，`clientDataJSON.payment` 与重建的 intent 逐字比对 | `TestPaymentConfirmationRejections`、`TestSPCApprovesAccountV3Transfer` |
-| 用普通断言替代 SPC（降级） | SPC 仪式只接受 `payment.get`；普通仪式只接受 `webauthn.get` | `TestPaymentConfirmationRejections`、`scripts/spc-e2e.sh` |
+| 用普通断言替代 SPC（降级） | SPC 仪式只接受 `payment.get`；普通仪式只接受 `webauthn.get` | `TestPaymentConfirmationRejections` |
 
 ## SPC 原生确认
 

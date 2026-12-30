@@ -9,8 +9,7 @@
 | Bitcoin | signet | UniSat | 1.7.x（GitHub 最新 release v1.7.4；Chrome 商店版本以验收时为准） | `window.unisat`：`switchChain('BITCOIN_SIGNET')`、`getPublicKey`、`signPsbt`、`pushPsbt`；广播回执用 mempool.space signet API | 待开发 |
 | Ethereum | Sepolia | MetaMask | 13.61.0 (2026-12-10) | EIP-6963 发现；`eth_requestAccounts`、`wallet_switchEthereumChain`、`eth_sendTransaction`、`personal_sign`、`eth_signTypedData_v4` | 待开发 |
 | Solana | devnet | Phantom | 验收时记录 | `window.phantom.solana` / Wallet Standard；`signTransaction` 后由 Go 侧经 devnet RPC 广播 | 待开发 |
-| 任意 | — | Passkey | 见平台表 | `passkey` 包 + `examples/passkey` | 代码与自动化测试完成，待真机 |
-| GoChainKit 账户 v1 | 内存平台 | SPC 原生确认 | 见 [spc.md 兼容表](spc.md#兼容表) | `BeginPaymentConfirmation` + `gckpass.PaymentIntent` | 旧版账户 v3 曾通过 Chrome 159 模拟与 macOS Chrome 真机演练，当前 v1 真机待复测；原生弹窗地址尾部截断，不能单独确认完整地址（页面批准前展示完整地址，工具行尾号辅助待实测，大金额显示待实测） |
+| 任意 | — | Passkey | 见平台表 | `passkey` 包 + `passkey/example_test.go` | 代码与自动化测试完成，待真机 |
 
 ## 已核实的限制（2026-12-14）
 
@@ -28,7 +27,7 @@
 
 ## 平台（Passkey 与浏览器钱包）
 
-平台表是 v1 验收目标，不是已核实结论；每个平台在 [passkey-drill.md](passkey-drill.md) 演练记录提交后才算覆盖。
+平台表是 v1 验收目标，不是已核实结论；每个平台在应用提交真机演练记录后才算覆盖。
 
 | 平台 | 浏览器 | Passkey | 浏览器钱包 |
 |---|---|---|---|

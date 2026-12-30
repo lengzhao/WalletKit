@@ -40,3 +40,6 @@ go.work.sum
 !/keystore/**/
 !/keystore/**/*.go
 /transfer
+
+# Local dependencies left by browser demos
+node_modules/

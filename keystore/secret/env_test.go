@@ -6,7 +6,7 @@ import (
 )
 
 func TestEnvironmentReadAtUse(t *testing.T) {
-	const name = "GOCHAINKIT_SECRET_UNIT_TEST"
+	const name = "WALLETKIT_SECRET_UNIT_TEST"
 	t.Setenv(name, "")
 	s, e := NewEnvironment(Config{Environment: name}, struct{}{})
 	if e != nil {
